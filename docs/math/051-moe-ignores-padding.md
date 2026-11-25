@@ -152,7 +152,7 @@ tokens are real). Not measured here.
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [050 Ragged batches: positions and masks](050-ragged-batches-positions-and-masks.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [050 Ragged batches: positions and masks](050-ragged-batches-positions-and-masks.md) · next: [052 A real model through the same engine](052-a-real-model-through-the-same-engine.md) →
 
 **This doc adds to the architecture:** what a pad token does to a router's load counts, balancer, aux loss and expert reads, and the masked path that removes it. (Code: `qwenmoe/model/moe.py`.)
 
@@ -168,7 +168,7 @@ tokens are real). Not measured here.
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

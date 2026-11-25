@@ -206,6 +206,14 @@ def estimate_params(config: ModelConfig) -> tuple[int, int]:
         )
     attention_total_per_layer = config.d_model + attn_params  # + attn_norm
 
+    if config.ffn_type == "dense":  # one plain FFN per layer, fully active (inference spec task 8a)
+        ffn_per_layer = config.d_model + expert_params  # moe_norm + the FFN
+        embedding = config.vocab_size * config.d_model + config.d_model
+        if not config.tie_word_embeddings:
+            embedding += config.vocab_size * config.d_model
+        total = embedding + config.n_layers * (attention_total_per_layer + ffn_per_layer)
+        return total, total
+
     router_params = config.d_model * config.n_routed_experts
     moe_total_per_layer = (
         config.d_model  # moe_norm

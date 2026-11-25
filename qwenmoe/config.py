@@ -50,6 +50,13 @@ class ModelConfig:
     # -- initialization (Requirement 9) --
     init_std: float = 0.02                # truncated-normal std for linears/embedding
 
+    # -- inference spec, task 8a: running a real dense model through this code --
+    # "moe" (default) is every model this project trains. "dense" replaces each block's MoE layer
+    # with one plain SwiGLU FFN of width `d_ff`, which is what a pretrained dense model such as
+    # Qwen3 has; it exists so the inference engine can be exercised on a real trained model.
+    # Inference only: the trainer's expert-load logging and `forward_with_trace` assume an MoE.
+    ffn_type: Literal["moe", "dense"] = "moe"
+
     def __post_init__(self) -> None:
         if self.vocab_size < 1:
             raise ValueError(f"vocab_size must be >= 1, got {self.vocab_size}")
@@ -98,6 +105,13 @@ class ModelConfig:
             raise ValueError(f"mtp_lambda must be >= 0, got {self.mtp_lambda}")
         if self.init_std <= 0:
             raise ValueError(f"init_std must be > 0, got {self.init_std}")
+        if self.ffn_type == "dense" and (
+            self.n_routed_experts != 1 or self.top_k != 1 or self.n_shared_experts != 0
+        ):
+            raise ValueError(
+                "ffn_type='dense' has no experts: set n_routed_experts=1, top_k=1 and "
+                f"n_shared_experts=0 (got {self.n_routed_experts}, {self.top_k}, {self.n_shared_experts})"
+            )
 
 
 @dataclass

@@ -26,7 +26,7 @@ We
    set of weights,
 2. push them through **every line** of
    [`QwenMoEModel.forward`](../../qwenmoe/model/transformer.py#L91) and
-   [`TransformerBlock.forward`](../../qwenmoe/model/block.py#L31),
+   [`TransformerBlock.forward`](../../qwenmoe/model/block.py#L37),
 3. and for every operation — an index lookup, a normalization, an
    addition, a matrix multiply — first derive *why* it has the form it
    does, then **do the arithmetic on paper**, digit by digit, and check
@@ -401,7 +401,7 @@ code path (Requirement 10.3).
 
 ### Step 4 — Block 0: `attn_norm(x)` (RMSNorm, pre-norm position)
 
-**Code** ([`block.py:35-36`](../../qwenmoe/model/block.py#L35)):
+**Code** ([`block.py:35-36`](../../qwenmoe/model/block.py#L41)):
 `self.attn(self.attn_norm(x), positions, ...)` — `attn_norm` runs on `x`
 *before* `x` enters attention.
 
@@ -494,7 +494,7 @@ Ledger: `x` unchanged at `(1,3,4)`; `normed_attn : (1,3,4)`.
 <!-- bridge-note:end -->
 
 
-**Code** ([`block.py:35`](../../qwenmoe/model/block.py#L35)):
+**Code** ([`block.py:41`](../../qwenmoe/model/block.py#L41)):
 `self.attn(self.attn_norm(x), positions, kv_cache=None, document_mask=None)`.
 
 **Derive.** `self.attn` is an
@@ -559,7 +559,7 @@ Ledger: `attn_out : (1,3,4)`.
 
 ### Step 6 — Block 0: residual add around attention
 
-**Code** ([`block.py:35`](../../qwenmoe/model/block.py#L35)):
+**Code** ([`block.py:41`](../../qwenmoe/model/block.py#L41)):
 `x = x + self.attn(...)`.
 
 **Derive — residual (skip) connection.** The alternative,
@@ -607,7 +607,7 @@ Ledger: `x : (1,3,4)` (post-attention).
 
 ### Step 7 — Block 0: `moe_norm(x)` (RMSNorm again, before the MoE)
 
-**Code** ([`block.py:39`](../../qwenmoe/model/block.py#L39)):
+**Code** ([`block.py:48`](../../qwenmoe/model/block.py#L48)):
 `self.moe(self.moe_norm(x))`.
 
 **Derive.** Identical operation to Step 4 (a fresh `RMSNorm` module with
@@ -651,7 +651,7 @@ Ledger: `normed_moe : (1,3,4)`; `x` still `(1,3,4)` post-attention.
 <!-- bridge-note:end -->
 
 
-**Code** ([`block.py:39`](../../qwenmoe/model/block.py#L39)):
+**Code** ([`block.py:48`](../../qwenmoe/model/block.py#L48)):
 `moe_out, aux_loss = self.moe(self.moe_norm(x))`.
 
 **Derive.** `self.moe` is a
@@ -743,7 +743,7 @@ Ledger: `moe_out : (1,3,4)`; `aux_0 = 0.01191779`.
 
 ### Step 9 — Block 0: residual add around the MoE
 
-**Code** ([`block.py:40`](../../qwenmoe/model/block.py#L40)):
+**Code** ([`block.py:49`](../../qwenmoe/model/block.py#L49)):
 `x = x + moe_out`.
 
 **Derive.** Same element-wise residual add as Step 6, now around the MoE
@@ -767,7 +767,7 @@ $$
 Verify (`x <- x + moe_out`): matches. **This is `block(x, positions)`'s
 first return value** — the block output. `TransformerBlock.forward`
 returns `(x, aux_loss)`
-([`block.py:41`](../../qwenmoe/model/block.py#L41)); back in
+([`block.py:50`](../../qwenmoe/model/block.py#L50)); back in
 `QwenMoEModel.forward`, `aux_loss` is appended to `aux_losses`
 ([`transformer.py:160-161`](../../qwenmoe/model/transformer.py#L160)).
 
@@ -1410,9 +1410,9 @@ If you change the running example, rerun it.*
 | lm_head (tied to embedding) | [006 · Step 17 — lm_head(normed): the tied output head](006-full-model-assembly.md#step-17--lm_headnormed-the-tied-output-head) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:57`](../../qwenmoe/model/transformer.py#L57) |
 | combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:150`](../../qwenmoe/model/transformer.py#L150) |
 | attn_norm (RMSNorm) | [006 · Step 4 — Block 0: attn_norm(x) (RMSNorm, pre-norm...](006-full-model-assembly.md#step-4--block-0-attn_normx-rmsnorm-pre-norm-position) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/rmsnorm.py:8`](../../qwenmoe/model/rmsnorm.py#L8) |
-| residual add: x + attention | [006 · Step 6 — Block 0: residual add around attention](006-full-model-assembly.md#step-6--block-0-residual-add-around-attention) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:35`](../../qwenmoe/model/block.py#L35) |
+| residual add: x + attention | [006 · Step 6 — Block 0: residual add around attention](006-full-model-assembly.md#step-6--block-0-residual-add-around-attention) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:41`](../../qwenmoe/model/block.py#L41) |
 | moe_norm (RMSNorm) | [006 · Step 7 — Block 0: moe_norm(x) (RMSNorm again, bef...](006-full-model-assembly.md#step-7--block-0-moe_normx-rmsnorm-again-before-the-moe) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:28`](../../qwenmoe/model/block.py#L28) |
-| residual add: x + MoE | [006 · Step 9 — Block 0: residual add around the MoE](006-full-model-assembly.md#step-9--block-0-residual-add-around-the-moe) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:40`](../../qwenmoe/model/block.py#L40) |
+| residual add: x + MoE | [006 · Step 9 — Block 0: residual add around the MoE](006-full-model-assembly.md#step-9--block-0-residual-add-around-the-moe) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:49`](../../qwenmoe/model/block.py#L49) |
 
 **Verified by:** [`verify_006_full_model_assembly.py`](verify_006_full_model_assembly.py) (`uv run python docs/math/verify_006_full_model_assembly.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -1420,7 +1420,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

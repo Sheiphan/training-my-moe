@@ -506,7 +506,7 @@ for block in model.blocks:
 ```
 
 **Derive.** A pre-norm block computes `x = x + Attn(RMSNorm(x))`
-([`block.py:35`](../../qwenmoe/model/block.py#L35)) — the `attn_norm`
+([`block.py:41`](../../qwenmoe/model/block.py#L41)) — the `attn_norm`
 structurally *belongs to* the attention sublayer it feeds. So it folds
 into `attention_total`. `_numel(block.attn)` is the four projection
 matrices (RoPE contributes 0, Part 2).
@@ -726,7 +726,7 @@ $816 + 800 = 1616$; $17904 + 800 = 18704$. The raw dedup'd sum agrees
 
 ## Part 6 — `chinchilla_budget`: 20 × active parameters
 
-Source: [`scaling.py:91–100`](../../qwenmoe/train/scaling.py#L91).
+Source: [`scaling.py:91–100`](../../qwenmoe/train/scaling.py#L96).
 
 ```python
 def chinchilla_budget(active_params: int) -> int:
@@ -819,7 +819,7 @@ data budget derived from compute. (Part 7 is the caveat to *that*.)
 
 ## Part 7 — `moe_budget_note`: the sparse-model caveat
 
-Source: [`scaling.py:103–141`](../../qwenmoe/train/scaling.py#L103).
+Source: [`scaling.py:103–141`](../../qwenmoe/train/scaling.py#L108).
 Added in task 17 (journal [033](../../journey_of_a_model/033-ablation-menu-and-moe-budget-note.md)),
 not task 9 — but it is a one-paragraph rider on `chinchilla_budget`, so it
 belongs here. This is the short version; for the full derivation of *why*
@@ -871,7 +871,7 @@ The guards (`scaling.py:119–126`) reject non-positive inputs and
 
 ## Part 8 — `epochs_for_budget`: passes over the corpus, and the warning
 
-Source: [`scaling.py:195–217`](../../qwenmoe/train/scaling.py#L195).
+Source: [`scaling.py:195–217`](../../qwenmoe/train/scaling.py#L200).
 
 ```python
 def epochs_for_budget(total_tokens: int, unique_tokens: int) -> float:
@@ -938,7 +938,7 @@ denominator would be a division error; a zero budget is not a run).
 
 ## Part 9 — `calibrate_throughput`: measuring, not estimating
 
-Source: [`scaling.py:144–192`](../../qwenmoe/train/scaling.py#L144).
+Source: [`scaling.py:144–192`](../../qwenmoe/train/scaling.py#L149).
 
 ```python
 def _training_step(model, x, y) -> None:                       # scaling.py:144
@@ -1324,7 +1324,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

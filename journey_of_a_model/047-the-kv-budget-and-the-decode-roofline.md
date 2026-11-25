@@ -28,6 +28,9 @@
 - **Correction (added in [048](048-the-benchmark-harness-and-the-baseline.md)):** the batch-1 floor above reads all eight
   experts. One token touches only its top-2, so the batch-1 floor is about **2.35 ms**, not 6.35 ms, and "at most ~157
   tokens/s" holds only if every expert is read. The batch-64 figures are unaffected in kind.
+- **Correction (added in [052](052-a-real-model-through-the-same-engine.md)):** the copy probe is not a strict ceiling.
+  A read-only matrix-vector product (the real model's LM head) streamed at least 238 GB/s against the probe's 218 GB/s,
+  so every "floor" here is a reference level, not a proven lower bound.
 - **Nothing was timed.** Every time here is a floor. The real step is measured in task 3, and the gap will be
   reported as measured.
 - **626 tests pass, 2 skipped.**

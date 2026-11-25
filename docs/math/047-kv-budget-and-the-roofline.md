@@ -207,8 +207,8 @@ at its **peak** $\pi$ (FLOP/s). A step therefore takes at least $\text{bytes}/\b
 $\text{FLOPs}/\pi$, so its time floor is the larger of the two. The intensity at which the two are equal is the
 **ridge point** $r = \pi / \beta$. Below $r$ the memory limit is the larger one and the step is
 **memory-bound**; above it, **compute-bound**. This is the roofline model (Williams, Waterman and Patterson,
-2009; see citations). The code is [`DecodeStep`](../../qwenmoe/infer/budget.py#L216) and
-[`decode_step`](../../qwenmoe/infer/budget.py#L254).
+2009; see citations). The code is [`DecodeStep`](../../qwenmoe/infer/budget.py#L217) and
+[`decode_step`](../../qwenmoe/infer/budget.py#L255).
 
 ### 4.2 By hand, `TINY`, $B=3$, on a toy device
 
@@ -237,7 +237,7 @@ $$I \;\to\; \frac{f}{K} \quad\text{as } B \to \infty$$
 
 **Batching amortizes the weights but not the KV cache**, so intensity has a ceiling of "FLOPs per token over KV
 bytes per sequence." If that ceiling is below the device's ridge point, **no batch size makes decode
-compute-bound** ([`intensity_ceiling`](../../qwenmoe/infer/budget.py#L319)).
+compute-bound** ([`intensity_ceiling`](../../qwenmoe/infer/budget.py#L320)).
 
 ### 5.2 The crossover batch (EXACT)
 
@@ -246,7 +246,7 @@ Set $I = r$ and solve for $B$:
 $$\frac{Bf}{W + BK} = r \;\Longrightarrow\; Bf = rW + rBK \;\Longrightarrow\; B^\star = \frac{rW}{f - rK}$$
 
 This exists only when $f > rK$, which is exactly "ceiling $>$ ridge"
-([`crossover_batch`](../../qwenmoe/infer/budget.py#L334)). For a MoE, $W$ here is held fixed; in practice the
+([`crossover_batch`](../../qwenmoe/infer/budget.py#L335)). For a MoE, $W$ here is held fixed; in practice the
 experts touched grow with $B$, so $B^\star$ is a **lower bound** on the true crossover.
 
 ### 5.3 By hand, `TINY`
@@ -316,6 +316,10 @@ friendliest possible memory pattern, and a $4096^3$ GEMM is far better shaped th
 $(B \times d)$ matmuls of a decode step. A real step will fall short of both. They will differ on your
 machine, and on this one on another day. The device is the MPS GPU in unified memory, so "memory" is shared
 with everything else running.
+
+> **Correction, found in task 8a ([052](052-a-real-model-through-the-same-engine.md), Part 4).** "Ceiling" is too strong: the real
+> model's LM head, a read-only matrix-vector product, streamed at least 238 GB/s, 9% above this copy probe's 218 GB/s. Treat every
+> floor in 047-049 as a reference level.
 
 ### 7.2 The model
 
@@ -420,7 +424,7 @@ decompression, would change that. Neither is examined here.
 $$N_\text{seq} = \left\lfloor \frac{M(1 - \rho) - P_\text{total}\, b}{S \cdot \text{KV bytes/token}} \right\rfloor$$
 
 with $M$ the memory, $\rho$ a reserve fraction for activations, workspace and fragmentation, and $P_\text{total} b$
-the resident weights ([`max_concurrent_sequences`](../../qwenmoe/infer/budget.py#L367)). **$\rho = 0.1$ is an
+the resident weights ([`max_concurrent_sequences`](../../qwenmoe/infer/budget.py#L368)). **$\rho = 0.1$ is an
 assumption, not a measurement.** Journal 044 measured an estimator that under-reported memory by 1.77-2.06×, so
 read the result as an upper bound.
 
@@ -564,7 +568,7 @@ the hypothetical variant's time floor is equal at $B=1$ and higher at $B=64$. Wh
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| KV budget + decode roofline: bytes, FLOPs, floor | [047 · Part 4 — One decode step, and the roofline](047-kv-budget-and-the-roofline.md#part-4--one-decode-step-and-the-roofline) | [journal 047](../../journey_of_a_model/047-the-kv-budget-and-the-decode-roofline.md) | [`qwenmoe/infer/budget.py:254`](../../qwenmoe/infer/budget.py#L254) |
+| KV budget + decode roofline: bytes, FLOPs, floor | [047 · Part 4 — One decode step, and the roofline](047-kv-budget-and-the-roofline.md#part-4--one-decode-step-and-the-roofline) | [journal 047](../../journey_of_a_model/047-the-kv-budget-and-the-decode-roofline.md) | [`qwenmoe/infer/budget.py:255`](../../qwenmoe/infer/budget.py#L255) |
 
 **Verified by:** [`verify_047_kv_budget_and_the_roofline.py`](verify_047_kv_budget_and_the_roofline.py) (`uv run python docs/math/verify_047_kv_budget_and_the_roofline.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -572,7 +576,7 @@ the hypothetical variant's time floor is equal at $B=1$ and higher at $B=64$. Wh
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

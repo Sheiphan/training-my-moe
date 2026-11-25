@@ -56,7 +56,9 @@ def _git_commit() -> str | None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--checkpoint", type=Path, required=True)
+    p.add_argument("--checkpoint", type=Path, default=None, help="one of our own checkpoints")
+    p.add_argument("--hf-dir", type=Path, default=None,
+                   help="a downloaded dense Qwen3 folder instead (needs `--group realmodel`); runs in fp32")
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--workload", type=Path, default=None, help="a workload.json; omit to build a closed-loop one")
     p.add_argument("--prompt-len", type=int, default=64)
@@ -89,10 +91,18 @@ def main() -> None:
         )
     workload.save(args.output_dir / "workload.json")
 
-    checkpoint = load_checkpoint(args.checkpoint)
-    model = QwenMoEModel(checkpoint["model_config"])
-    model.load_state_dict(checkpoint["model_state_dict"])
-    tokenizer = build_tokenizer_from_meta(checkpoint["tokenizer_meta"])
+    if (args.checkpoint is None) == (args.hf_dir is None):
+        p.error("give exactly one of --checkpoint and --hf-dir")
+    if args.hf_dir is not None:
+        from qwenmoe.infer.hf_import import load_qwen3
+
+        model, tokenizer = load_qwen3(args.hf_dir)
+        checkpoint = {"step": None, "model_config": model.config, "hf_dir": str(args.hf_dir)}
+    else:
+        checkpoint = load_checkpoint(args.checkpoint)
+        model = QwenMoEModel(checkpoint["model_config"])
+        model.load_state_dict(checkpoint["model_state_dict"])
+        tokenizer = build_tokenizer_from_meta(checkpoint["tokenizer_meta"])
     device = select_device(args.device)
 
     text = args.corpus.read_text(errors="ignore")[: args.corpus_chars]
@@ -114,7 +124,7 @@ def main() -> None:
         "environment": describe_environment(device),
         "python": platform.python_version(),
         "git_commit": _git_commit(),
-        "checkpoint": str(args.checkpoint),
+        "checkpoint": str(args.checkpoint) if args.checkpoint else checkpoint["hf_dir"],
         "checkpoint_step": checkpoint["step"],
         "model": {"d_model": checkpoint["model_config"].d_model, "n_layers": checkpoint["model_config"].n_layers,
                   "vocab_size": checkpoint["model_config"].vocab_size,

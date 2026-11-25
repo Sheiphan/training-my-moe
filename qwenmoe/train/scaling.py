@@ -61,6 +61,11 @@ def count_params(model: QwenMoEModel) -> ParamBreakdown:
         attention_total += _numel(block.attn_norm) + _numel(block.attn)
 
         moe = block.moe
+        if moe is None:  # ffn_type="dense": one plain FFN, fully active
+            ffn = _numel(block.moe_norm) + _numel(block.dense_ffn)
+            moe_total += ffn
+            moe_active += ffn
+            continue
         moe_norm_params = _numel(block.moe_norm)
         router_params = _numel(moe.router)
         shared_params = _numel(moe.shared_experts)

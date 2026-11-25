@@ -82,6 +82,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "PROF": ("Decode profile: 60 host syncs per step", 49, "infer", None),
     "PADMASK": ("Per-row positions + padding mask", 50, "infer", None),
     "MOEPAD": ("MoE token_mask: pads never reach the router", 51, "infer", None),
+    "REAL": ("Real model: dense Qwen3-1.7B via hf_import", 52, "infer", None),
 }
 
 GROUPS = [
@@ -133,6 +134,7 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("PROF", "BATCH", "its syncs + re-stacking", DOT, None),
     ("PADMASK", "ATTN", "hides padding", DOT, None), ("PADMASK", "POS", "per-row positions", DOT, None),
     ("MOEPAD", "ROUTER", "drops pads first", DOT, None), ("PADMASK", "MOEPAD", "same batch", DOT, None),
+    ("REAL", "BUDGET", "same arithmetic", DOT, None), ("REAL", "PROF", "contrast: device-bound", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -251,6 +253,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     51: ("The MoE ignores padding", "what a pad token does to a router's load counts, balancer, aux loss and expert reads, and the masked path that removes it",
          "qwenmoe/model/moe.py",
          "**Reuses doc 050's three-prompt batch**; the real seeded `MoELayer`, with and without `token_mask`."),
+    52: ("A real model through the same engine", "Qwen3-1.7B's parameters by hand, its configuration next to ours, floors and how far each model runs above its own, and parity with transformers",
+         "qwenmoe/infer/hf_import.py, qwenmoe/model/block.py",
+         "**Reuses the real `SCALE_300M` config and 047's budget arithmetic** for Part A; Part B is Qwen3-1.7B's published config."),
 }
 
 
@@ -309,6 +314,7 @@ REFS: dict[str, tuple[str, str]] = {
     "PROF": ("scripts/profile_decode.py", r"^def decode_steps"),
     "PADMASK": ("qwenmoe/model/attention.py", r"^def build_padding_mask"),
     "MOEPAD": ("qwenmoe/model/moe.py", r"^    def _forward_masked"),
+    "REAL": ("qwenmoe/infer/hf_import.py", r"^def load_qwen3"),
 }
 ROOT = HERE.parent.parent
 
@@ -398,6 +404,7 @@ STEPS: dict[str, str] = {
     "PROF": r"^## Part 1 — A host-device sync",
     "PADMASK": r"^## Part 3 — The mask of one padded row",
     "MOEPAD": r"^## Part 3 — The fix",
+    "REAL": r"^## Part 4 — How far above its floor",
 }
 
 
@@ -453,7 +460,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-051): budgets, benchmarks, the decode profile, ragged batches, MoE padding", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-052): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model", "#fecdd3", "#be123c"),
 ]
 
 

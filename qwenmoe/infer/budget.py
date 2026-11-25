@@ -118,7 +118,8 @@ class WeightParams:
 
 def weight_params(cfg: ModelConfig) -> WeightParams:
     total, active = estimate_params(cfg)
-    per_expert = params_per_routed_expert(cfg)
+    # A dense FFN has no routed experts: everything is read every step.
+    per_expert = 0 if cfg.ffn_type == "dense" else params_per_routed_expert(cfg)
     untied_input_table = 0 if cfg.tie_word_embeddings else cfg.vocab_size * cfg.d_model
     # `active` already includes `top_k` routed experts per layer; strip them to
     # get the part of the model that does not depend on routing.

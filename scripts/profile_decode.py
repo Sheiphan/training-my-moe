@@ -138,7 +138,9 @@ def per_op_host_cost(device: str, n: int = 3000) -> dict:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--checkpoint", type=Path, required=True)
+    p.add_argument("--checkpoint", type=Path, default=None, help="one of our own checkpoints")
+    p.add_argument("--hf-dir", type=Path, default=None,
+                   help="a downloaded dense Qwen3 folder instead (needs `--group realmodel`); runs in fp32")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
     p.add_argument("--prompt-len", type=int, default=64)
     p.add_argument("--steps", type=int, default=32)
@@ -147,17 +149,25 @@ def main() -> None:
     args = p.parse_args()
 
     torch.manual_seed(0)
-    ck = load_checkpoint(args.checkpoint)
-    model = QwenMoEModel(ck["model_config"])
-    model.load_state_dict(ck["model_state_dict"])
-    tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
+    if (args.checkpoint is None) == (args.hf_dir is None):
+        p.error("give exactly one of --checkpoint and --hf-dir")
+    if args.hf_dir is not None:
+        from qwenmoe.infer.hf_import import load_qwen3
+
+        model, tok = load_qwen3(args.hf_dir)
+        ck = {"model_config": model.config}
+    else:
+        ck = load_checkpoint(args.checkpoint)
+        model = QwenMoEModel(ck["model_config"])
+        model.load_state_dict(ck["model_state_dict"])
+        tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
     device = select_device(args.device)
     model = model.to(device).eval()
     ids = tok.encode(CORPUS.read_text(errors="ignore")[:20000])[: args.prompt_len]
     assert len(ids) == args.prompt_len
     cfg = ck["model_config"]
     result: dict = {
-        "environment": describe_environment(device), "checkpoint": str(args.checkpoint),
+        "environment": describe_environment(device), "checkpoint": str(args.checkpoint or args.hf_dir),
         "prompt_len": args.prompt_len, "steps_per_run": args.steps, "repeats": args.repeats,
         "dtype": str(next(model.parameters()).dtype),
         "model": {"n_layers": cfg.n_layers, "d_model": cfg.d_model, "n_routed_experts": cfg.n_routed_experts,
@@ -201,6 +211,9 @@ def main() -> None:
             timers.wrap_module(blk.attn_norm, "attn_norm")
             timers.wrap_module(blk.attn, "attention")
             timers.wrap_module(blk.moe_norm, "moe_norm")
+            if blk.moe is None:            # ffn_type="dense" (a real pretrained dense model)
+                timers.wrap_module(blk.dense_ffn, "dense_ffn")
+                continue
             timers.wrap_module(blk.moe, "moe_total")
             timers.wrap_module(blk.moe.router, "router_linear")
             for se in blk.moe.shared_experts:

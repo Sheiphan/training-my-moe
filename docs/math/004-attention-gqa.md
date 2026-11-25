@@ -119,7 +119,7 @@ non-trivial:
 
 `ModelConfig.__post_init__` guarantees $d \bmod H = 0$ and
 $H \bmod H_{kv} = 0$, so `Attention` never re-checks them
-([`config.py:56-67`](../../qwenmoe/config.py#L56)).
+([`config.py:56-67`](../../qwenmoe/config.py#L63)).
 
 > With only $H = 2$ query heads, the sole way to have *fewer* KV heads is
 > $H_{kv} = 1$, which is technically the **multi-query attention (MQA)**
@@ -1205,7 +1205,7 @@ multi-head.
 
 - **What if `n_kv_heads` doesn't divide `n_heads`?**
   `ModelConfig.__post_init__` rejects that config before an `Attention`
-  can be built ([`config.py:64-67`](../../qwenmoe/config.py#L64)); the
+  can be built ([`config.py:64-67`](../../qwenmoe/config.py#L71)); the
   module trusts the invariant.
 
 - **Does the $\sqrt{d_k}$ argument still hold after RoPE?** Yes — a
@@ -1334,7 +1334,7 @@ the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

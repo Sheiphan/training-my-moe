@@ -197,7 +197,7 @@ intermediates.
 
 > The isolated `Muon.step` in Parts 4–5 uses $\eta = 0.1$ purely so the
 > weight visibly moves on one step; the project default is `muon_lr = 0.02`
-> ([`config.py:125`](../../qwenmoe/config.py#L125)), and Part 6 uses
+> ([`config.py:139`](../../qwenmoe/config.py#L139)), and Part 6 uses
 > $0.04$ to make the two-learning-rate schedule legible. All three are
 > real; none changes the derivation.
 
@@ -1067,7 +1067,7 @@ change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

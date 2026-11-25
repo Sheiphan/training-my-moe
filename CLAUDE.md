@@ -12,7 +12,7 @@ A Qwen-/DeepSeek-V2-era Mixture-of-Experts decoder-only transformer written from
 
 ```bash
 uv sync
-uv run pytest -q                              # ~690 tests
+uv run pytest -q                              # ~830 tests
 uv run pytest tests/test_moe.py -q            # one file
 uv run pytest tests/test_moe.py::test_name -q # one test
 
@@ -47,7 +47,7 @@ There is no linter or formatter configured. `main.py` is a placeholder.
 - `data/`: corpus download, tokenize, cache, `TokenDataset`, fixed-slice and step-offset samplers
 - `train/`: `trainer.py` (the large one: `Trainer`, `lr_multiplier`, checkpointing and pruning, JSON-lines logging), `optim.py` (AdamW param groups, Muon, `CombinedOptimizer`), `scaling.py` (param counts, Chinchilla budget), `compare.py` (compute-matched comparisons)
 - `viz/`: trace capture (`capture_trace`), used by `scripts/export_trace.py` and the trace tests
-- `infer/`: inference engineering (branch `inference-engineering`; spec in `.kiro/specs/inference-engineering/`): `budget` (KV bytes, roofline arithmetic, no model built), `hardware` (measures bandwidth and matmul throughput), `workload` + `bench` + `backends` (benchmark harness over `generate()`). Driven by `scripts/bench_infer.py` and `scripts/profile_decode.py`
+- `infer/`: inference engineering (branch `inference-engineering`; spec in `.kiro/specs/inference-engineering/`): `budget` (KV bytes, roofline arithmetic, no model built), `hardware` (measures bandwidth and matmul throughput), `workload` + `bench` + `backends` (benchmark harness over `generate()`). Driven by `scripts/bench_infer.py` and `scripts/profile_decode.py` Also `batch` (static batched generation) and `hf_import` (a pretrained dense Qwen3 into `ModelConfig(ffn_type="dense")`; needs the opt-in group `uv sync --group realmodel`, otherwise `uv sync` removes `transformers`)
 
 `scripts/train.py` builds `TrainConfig` by matching argparse destinations to dataclass field names, and a test fails if any `TrainConfig` field becomes unreachable from the CLI. Adding a `TrainConfig` field means adding a flag for it.
 
@@ -61,5 +61,5 @@ Branches stack as project versions: root -> `moe-modernization` -> `scaling-impr
 
 - `journey_of_a_model/NNN-*.md` is one numbered entry per implementation step, indexed in its `README.md`. Entries 001-044 map 1:1 to tasks in `.kiro/specs/*/tasks.md`, which hold the requirements, design and task lists the project was built from. The journal's documentation standard is in that README: define every term, include a Mermaid diagram, a "Questions that might come to mind" section and sourced paper links, and give full derivations with worked numeric examples.
 - `docs/math/NNN-*.md` mirrors a journal number and carries a runnable `verify_NNN_*.py` that pins the doc's hand-computed numbers into the real `qwenmoe/` module and asserts them. A number in a math doc that its verify script doesn't reproduce is a bug in the doc. After editing a doc's numbers or the code it describes, run its verify script.
-- Docs link to code as relative paths with a line anchor (e.g. `qwenmoe/model/block.py#L37`). Moving code can break those line anchors, so check the links in docs that cite code you changed.
+- Docs link to code as relative paths with a line anchor (e.g. `qwenmoe/model/block.py#L43`). Moving code can break those line anchors, so check the links in docs that cite code you changed.
 - `site/` pages are plain HTML with vendored D3/KaTeX under `site/shared/lib/` and open from `file://` with no server or build step. Don't introduce a bundler or runtime fetches that break offline use.

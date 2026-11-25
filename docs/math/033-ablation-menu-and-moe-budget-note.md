@@ -19,9 +19,9 @@ them; read the journal entry directly for those.
 
 **This document is `moe_budget_note` alone** — nine lines of scalar
 arithmetic and an f-string
-([`scaling.py:103–141`](../../qwenmoe/train/scaling.py#L103)) — plus the
+([`scaling.py:103–141`](../../qwenmoe/train/scaling.py#L108)) — plus the
 `chinchilla_budget` it calls twice
-([`scaling.py:91–100`](../../qwenmoe/train/scaling.py#L91)). It is small,
+([`scaling.py:91–100`](../../qwenmoe/train/scaling.py#L96)). It is small,
 but "small" is not the same as "shallow": the function's entire reason to
 exist is a claim about *where a number must lie*, and that claim rests on
 a real (if informal) argument about compute, capacity, and a 2022 paper.
@@ -160,7 +160,7 @@ derivation.
 
 ## Part 2 — `chinchilla_budget`, recapped and computed on this example
 
-Source: [`scaling.py:91–100`](../../qwenmoe/train/scaling.py#L91).
+Source: [`scaling.py:91–100`](../../qwenmoe/train/scaling.py#L96).
 
 ```python
 def chinchilla_budget(active_params: int) -> int:
@@ -261,7 +261,7 @@ $$\texttt{total} - \texttt{active} = \sum_{\ell}(E-k)\cdot P_{\text{expert}} \;\
 
 And $E\ge k$ is not merely typical — it is **enforced** at
 `ModelConfig` construction time:
-[`config.py:72–75`](../../qwenmoe/config.py#L72) raises `ValueError` the
+[`config.py:72–75`](../../qwenmoe/config.py#L79) raises `ValueError` the
 moment `top_k > n_routed_experts`. So for every `QwenMoEModel` this
 codebase can actually build, `total ≥ active` is guaranteed, with equality
 **iff** $k=E$ (every routed expert fires on every token — the MoE
@@ -308,7 +308,7 @@ $\texttt{sparsity}=4.0$ **exactly** — no repeating decimal to round.
 
 ## Part 4 — `moe_budget_note`, line by line
 
-Source: [`scaling.py:103–141`](../../qwenmoe/train/scaling.py#L103).
+Source: [`scaling.py:103–141`](../../qwenmoe/train/scaling.py#L108).
 
 ```python
 def moe_budget_note(total_params: int, active_params: int) -> str:
@@ -825,7 +825,7 @@ All links verified by web search on 2026-09-13.
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| MoE budget note | [033 · Part 4 — moe_budget_note, line by line](033-ablation-menu-and-moe-budget-note.md#part-4--moe_budget_note-line-by-line) | [journal 033](../../journey_of_a_model/033-ablation-menu-and-moe-budget-note.md) | [`qwenmoe/train/scaling.py:103`](../../qwenmoe/train/scaling.py#L103) |
+| MoE budget note | [033 · Part 4 — moe_budget_note, line by line](033-ablation-menu-and-moe-budget-note.md#part-4--moe_budget_note-line-by-line) | [journal 033](../../journey_of_a_model/033-ablation-menu-and-moe-budget-note.md) | [`qwenmoe/train/scaling.py:108`](../../qwenmoe/train/scaling.py#L108) |
 
 **Verified by:** [`verify_033_ablation_menu_and_moe_budget_note.py`](verify_033_ablation_menu_and_moe_budget_note.py) (`uv run python docs/math/verify_033_ablation_menu_and_moe_budget_note.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -833,7 +833,7 @@ All links verified by web search on 2026-09-13.
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

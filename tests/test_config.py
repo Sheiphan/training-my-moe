@@ -72,6 +72,7 @@ def test_model_config_modernization_defaults_are_pre_spec_behavior():
     assert cfg.qk_norm is False
     assert cfg.mtp_depth == 0
     assert cfg.init_std == pytest.approx(0.02)
+    assert cfg.ffn_type == "moe"   # inference spec task 8a: dense FFN is opt-in
 
 
 def test_train_config_modernization_defaults():

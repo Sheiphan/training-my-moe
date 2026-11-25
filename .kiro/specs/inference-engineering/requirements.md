@@ -454,3 +454,26 @@ as the training material.
 5. WHEN a task is finished THEN `CLAUDE.md` SHALL be updated if the
    architecture section is no longer true (the `qwenmoe/infer/` layout, new
    commands, the test count).
+
+### Requirement 15: A real pretrained model alongside our own (added during task 8)
+
+**User Story:** As a learner, I want each inference topic shown on our own model and on one
+small pretrained model, so that I can see which behaviours are specific to a weakly trained
+300M MoE and which are general.
+
+#### Acceptance Criteria
+
+1. WHEN a task's journal reports a measurement THEN it SHALL have a **Part A** (our own
+   model) and, where the topic applies to a dense model, a **Part B** (a pretrained model
+   of about a billion parameters, run at small scale). WHERE the topic needs an MoE
+   (routing, expert load, expert parallelism) Part B SHALL say it does not apply.
+2. WHEN the pretrained model is loaded THEN, on its real weights in fp32, its logits SHALL
+   match Hugging Face `transformers`' to a stated tolerance and its greedy tokens SHALL be
+   identical to `transformers`' greedy tokens.
+3. WHEN the two models' configurations differ THEN the journal SHALL tabulate the
+   differences (width, depth, heads, KV heads, vocabulary, RoPE base, parameters, KV bytes
+   per token) and what each difference changes for inference.
+4. WHEN the importer meets a config it does not understand THEN it SHALL refuse with a
+   `ValueError` rather than load it approximately.
+5. WHEN the real-model dependencies are not installed THEN every other test SHALL still run.
+   They are an opt-in group: `uv sync --group realmodel`.

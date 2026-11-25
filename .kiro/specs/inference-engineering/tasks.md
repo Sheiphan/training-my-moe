@@ -133,6 +133,19 @@
     dense model, with the failing case reproduced before the fix.
   - _Requirements: 2.1, 2.2, 2.4_
 
+- [x] 8a. Real-model bridge (added during task 8; journal 052)
+  - `ModelConfig.ffn_type` (`"moe"` default | `"dense"`), `qwenmoe/infer/hf_import.py` (config
+    conversion with refusals, name map, strict loading, tokenizer adapter), opt-in `realmodel`
+    dependency group. Dense support in `count_params`, `estimate_params`, `budget.py`,
+    `scripts/profile_decode.py`; `forward_with_trace` exempt (stated in code).
+  - Tests: default `"moe"` and unchanged outputs; validation; analytic parameter count equals the
+    built model; a dense FFN equals a 1-expert MoE; logits and greedy tokens equal
+    `transformers`' on a tiny random Qwen3 (tied/untied, two RoPE bases); refusals; strict loading.
+  - Experiment: the real Qwen3-1.7B in fp32 on this machine: logit and greedy-token parity with
+    `transformers`, parameters and KV bytes per token against our model, and its own baseline.
+  - From here on every experiment journal has a Part A (our model) and a small Part B (this model),
+    per Requirement 15. _Requirements: 15_
+
 - [ ] 8. Batched generation
   - `qwenmoe/infer/batch.py::generate_batch` per design.md: left-pad,
     per-row positions and masks, per-row stop tracking, per-row max length.

@@ -149,7 +149,7 @@ every step. `batch = 1`, `seq_len = 3`.
 ### 1.3 The training config
 
 The Task-2 knobs, from `TrainConfig`
-([`config.py:103–147`](../../qwenmoe/config.py#L103)):
+([`config.py:103–147`](../../qwenmoe/config.py#L117)):
 
 | field | value | was (PyTorch default) | role |
 |---|---|---|---|
@@ -166,7 +166,7 @@ Plus, for the concrete step traced in Parts 4–6: `lr = 0.1`,
 [010 Part 3](010-training-loop.md#part-3--the-learning-rate-schedule)).
 
 `config.py`'s `__post_init__` validates every knob
-([`config.py:149–189`](../../qwenmoe/config.py#L149)): `betas` both in
+([`config.py:149–189`](../../qwenmoe/config.py#L163)): `betas` both in
 `(0, 1)`, `adam_eps > 0`, `weight_decay ≥ 0`, `grad_clip_norm > 0`.
 
 ```
@@ -1298,7 +1298,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

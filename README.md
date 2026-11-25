@@ -70,7 +70,7 @@ uv run python scripts/export_trace.py                 # -> site/token-journey/da
 ## Reading the docs locally, with code links that open in your editor
 
 The journal ([`journey_of_a_model/`](journey_of_a_model/)) and the math docs ([`docs/math/`](docs/math/)) link to the exact
-line of code they explain, for example [`block.py:39`](qwenmoe/model/block.py#L39). Those links are ordinary relative
+line of code they explain, for example [`block.py:48`](qwenmoe/model/block.py#L48). Those links are ordinary relative
 paths ending in `#L<line>`, so they work on GitHub as they are. To read the docs on your own machine and have those
 links open the file at that line in VS Code, use either of these.
 
@@ -86,7 +86,7 @@ preview. Clicking a code link opens the file in the editor at that line.
 
 Any Markdown extension that renders the file in place on its `file:///` page works instead of Markdown Reader.
 The second extension is the small one in [`site/shared/vscode-links/`](site/shared/vscode-links/manifest.json). On local pages it turns a click on a code link,
-`…/qwenmoe/model/block.py#L39`, into `vscode://file/…/qwenmoe/model/block.py:37`, which VS Code opens at that line.
+`…/qwenmoe/model/block.py#L48`, into `vscode://file/…/qwenmoe/model/block.py:37`, which VS Code opens at that line.
 Links to other docs, to the `site/` pages and to the web keep opening in the browser. The same works on every page
 in `site/`, including links the tensor walk adds as you step. One-time setup in Brave (Chrome is the same with
 `chrome://extensions`):

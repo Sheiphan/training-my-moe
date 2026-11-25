@@ -443,6 +443,30 @@ per-replica sustainable rate at the SLO (the last point on the curve inside
 it), replicas needed with a stated headroom factor, and the arithmetic shown.
 It refuses to extrapolate beyond the measured range and says so.
 
+## The real-model track (Requirement 15)
+
+Our own checkpoints are small and weakly trained, so measurements on them say little about a
+real model's KV size, acceptance rates or quantisation behaviour. The engine therefore also
+runs **Qwen3-1.7B**, an open dense model (28 layers, 16 query and 8 KV heads of width 128,
+hidden size 2048, SwiGLU FFN of 6144, vocabulary 151,936, RoPE base 1e6, tied embeddings).
+
+Why this model: its attention is the one `Attention` already implements (GQA, per-head QK-norm,
+rotate-half RoPE, RMSNorm). The only structural difference is a dense FFN, so the only model
+change is `ModelConfig.ffn_type="dense"` (default `"moe"`), which swaps each block's MoE layer for
+one SwiGLU FFN. `qwenmoe/infer/hf_import.py` maps the Hugging Face names onto ours and refuses
+configs it does not understand (a different model type, sliding windows, RoPE scaling, a head
+width that does not divide the hidden size, as Qwen3-4B's does not).
+
+What it cannot show: anything that needs experts. Those topics (tasks 7, 17, 22) stay on our own
+MoE, and their Part B says "not applicable". If an MoE is wanted later, OLMoE-1B-7B (64 experts,
+top-8, about 7B total parameters) is the candidate, at a cost of memory and some new model code.
+
+Correctness oracle: `transformers`' own Qwen3 implementation, on a tiny random model in the test
+suite (no download) and on the real weights in the journal's experiment. Dtype: fp32 for parity
+and for comparability with Part A; bf16 is a later study (task 16). This repo's RMSNorm computes in
+the input dtype, whereas `transformers` upcasts to fp32 for the variance, so bf16 numerics would
+differ slightly from the reference; fp32 does not.
+
 ## Testing strategy
 
 - **Oracle tests.** For each decode path, a small CPU config (the existing
