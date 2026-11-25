@@ -146,7 +146,7 @@
   - From here on every experiment journal has a Part A (our model) and a small Part B (this model),
     per Requirement 15. _Requirements: 15_
 
-- [ ] 8. Batched generation
+- [x] 8. Batched generation
   - `qwenmoe/infer/batch.py::generate_batch` per design.md: left-pad,
     per-row positions and masks, per-row stop tracking, per-row max length.
   - Tests: for 2-8 prompts of different lengths, greedy output equals

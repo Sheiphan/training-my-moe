@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-053). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -63,6 +63,7 @@ flowchart TB
     PADMASK["Per-row positions + padding mask"]
     MOEPAD["MoE token_mask: pads never reach the router"]
     REAL["Real model: dense Qwen3-1.7B via hf_import"]
+    BATCHGEN["Batched generation: slots, padding waste, roofline check"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -142,6 +143,10 @@ flowchart TB
   PADMASK -.->|same batch| MOEPAD
   REAL -.->|same arithmetic| BUDGET
   REAL -.->|contrast: device-bound| PROF
+  PADMASK -.->|makes ragged batches exact| BATCHGEN
+  MOEPAD -.->|pads out of routing| BATCHGEN
+  BUDGET -.->|floor per batch size| BATCHGEN
+  REAL -.->|Part B model| BATCHGEN
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -153,7 +158,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
   class STREAM,SAMPLER,ROOF hardware
-  class BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL inference
+  class BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -215,6 +220,7 @@ flowchart TB
 | Per-row positions + padding mask | [050 · Part 3 — The mask of one padded row (HAND)](050-ragged-batches-positions-and-masks.md#part-3--the-mask-of-one-padded-row-hand) | [journal 050](../../journey_of_a_model/050-per-row-positions-and-padding-masks.md) | [`qwenmoe/model/attention.py:86`](../../qwenmoe/model/attention.py#L86) |
 | MoE token_mask: pads never reach the router | [051 · Part 3 — The fix (COMPUTED)](051-moe-ignores-padding.md#part-3--the-fix-computed) | [journal 051](../../journey_of_a_model/051-moe-routing-ignores-padding.md) | [`qwenmoe/model/moe.py:469`](../../qwenmoe/model/moe.py#L469) |
 | Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../journey_of_a_model/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:196`](../../qwenmoe/infer/hf_import.py#L196) |
+| Batched generation: slots, padding waste, roofline check | [053 · Part 1 — Slots: what a left-padded batch computes...](053-batched-generation.md#part-1--slots-what-a-left-padded-batch-computes-hand-then-the-real-code) | [journal 053](../../journey_of_a_model/053-batched-generation.md) | [`qwenmoe/infer/batch.py:59`](../../qwenmoe/infer/batch.py#L59) |
 
 ## Timeline
 

@@ -179,7 +179,7 @@ its config, has a head width of 128 against $2560/32=80$, so the importer refuse
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [051 The MoE ignores padding](051-moe-ignores-padding.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [051 The MoE ignores padding](051-moe-ignores-padding.md) · next: [053 Batched generation](053-batched-generation.md) →
 
 **This doc adds to the architecture:** Qwen3-1.7B's parameters by hand, its configuration next to ours, floors and how far each model runs above its own, and parity with transformers. (Code: `qwenmoe/infer/hf_import.py, qwenmoe/model/block.py`.)
 
@@ -195,7 +195,7 @@ its config, has a head width of 128 against $2560/32=80$, so the importer refuse
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-052). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-053). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
