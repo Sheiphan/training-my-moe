@@ -16,7 +16,7 @@ summarising**. We
 
 1. fix one tiny, fully-written-out input and one tiny set of weights,
 2. push them through **every single line** of `MoELayer.forward_with_trace`
-   (the explicit-loop path in [`moe.py`](../../qwenmoe/model/moe.py#L528)),
+   (the explicit-loop path in [`moe.py`](../../qwenmoe/model/moe.py#L580)),
 3. and for every operation — a reshape, a matrix multiply, a softmax, a
    `nonzero`, an `index_add_` — first derive *why* it has the form it does,
    then **do the arithmetic on paper**, digit by digit, and check it
@@ -246,7 +246,7 @@ way: $Y = U W^{\top}$.
   multiplies via `dispatch_batched`
   ([`moe.py:322`](../../qwenmoe/model/moe.py#L322)), which is faster but
   materialises no per-expert intermediates.
-- `forward_with_trace` ([`moe.py:528`](../../qwenmoe/model/moe.py#L528)) —
+- `forward_with_trace` ([`moe.py:580`](../../qwenmoe/model/moe.py#L580)) —
   an explicit Python loop over experts, keeping every intermediate for the
   visualiser (Requirement 7.1 / journal 012).
 
@@ -281,7 +281,7 @@ flowchart TB
 
 ### Step 1 — Flatten the batch and sequence axes
 
-Code ([`moe.py:535-536`](../../qwenmoe/model/moe.py#L535)):
+Code ([`moe.py:587-588`](../../qwenmoe/model/moe.py#L587)):
 
 ```python
 batch, seq_len, d_model = x.shape          # 1, 3, 2
@@ -305,7 +305,7 @@ $$x\_\text{flat} = \begin{bmatrix} 1 & 0 \\ 0 & 1 \\ 1 & 1 \end{bmatrix}\qquad\t
 
 ### Step 2 — Router logits
 
-Code ([`moe.py:538`](../../qwenmoe/model/moe.py#L538) →
+Code ([`moe.py:590`](../../qwenmoe/model/moe.py#L590) →
 [`moe.py:83-84`](../../qwenmoe/model/moe.py#L83)):
 
 ```python
@@ -367,7 +367,7 @@ $$\text{router\_logits} = \begin{bmatrix} 2 & 1 & -1 & 0 \\ 1 & -1 & 2 & 0 \\ 3 
 
 ### Step 3 — Routing probabilities: softmax over experts
 
-Code ([`moe.py:539-541`](../../qwenmoe/model/moe.py#L539) →
+Code ([`moe.py:591-593`](../../qwenmoe/model/moe.py#L591) →
 `score_and_select`, softmax branch
 [`moe.py:110-111`](../../qwenmoe/model/moe.py#L110)):
 
@@ -550,7 +550,7 @@ $$\text{topk\_weights} = \begin{bmatrix}
 
 ### Step 5 — Expert dispatch counts
 
-Code ([`moe.py:542-544`](../../qwenmoe/model/moe.py#L542)):
+Code ([`moe.py:594-596`](../../qwenmoe/model/moe.py#L594)):
 
 ```python
 self.last_expert_counts = torch.bincount(
@@ -581,7 +581,7 @@ through. It sums to $T \cdot k = 3 \cdot 2 = 6$, the total number of
 
 ### Step 6 — The per-expert dispatch loop
 
-Code ([`moe.py:546-555`](../../qwenmoe/model/moe.py#L546)):
+Code ([`moe.py:598-607`](../../qwenmoe/model/moe.py#L598)):
 
 ```python
 routed_output = torch.zeros_like(x_flat)                       # (3, 2), all zeros
@@ -852,7 +852,7 @@ float32-accumulation gap the attention doc also notes (`3.474191` vs
 
 ### Step 7 — The shared expert, on every token
 
-Code ([`moe.py:557-559`](../../qwenmoe/model/moe.py#L557)):
+Code ([`moe.py:609-611`](../../qwenmoe/model/moe.py#L609)):
 
 ```python
 shared_output = torch.zeros_like(x_flat)                # (3, 2)
@@ -920,7 +920,7 @@ $$\text{shared\_output} = \begin{bmatrix}
 
 ### Step 8 — Combine and restore the shape
 
-Code ([`moe.py:561`](../../qwenmoe/model/moe.py#L561)):
+Code ([`moe.py:613`](../../qwenmoe/model/moe.py#L613)):
 
 ```python
 output = (routed_output + shared_output).view(batch, seq_len, d_model)
@@ -971,7 +971,7 @@ to $\sim 10^{-6}$ (float32 rounding in the accumulation — only row 0's
 
 ### Step 9 — The load-balancing auxiliary loss
 
-Code ([`moe.py:562`](../../qwenmoe/model/moe.py#L562) → `AuxLossBalancer.
+Code ([`moe.py:614`](../../qwenmoe/model/moe.py#L614) → `AuxLossBalancer.
 aux_loss` [`moe.py:175-186`](../../qwenmoe/model/moe.py#L175)):
 
 ```python
@@ -1089,7 +1089,7 @@ puts on the router.
 
 ### Step 10 — The optional extra loss terms (off here)
 
-Code ([`moe.py:563-564`](../../qwenmoe/model/moe.py#L563)):
+Code ([`moe.py:615-616`](../../qwenmoe/model/moe.py#L615)):
 
 ```python
 aux_loss = self._add_router_z_loss(aux_loss, router_logits)
@@ -1097,8 +1097,8 @@ aux_loss = self._add_seq_balance_loss(aux_loss, routing_probs, topk_indices, seq
 ```
 
 Both are guarded by a config weight that defaults to `0`
-([`moe.py:521`](../../qwenmoe/model/moe.py#L521),
-[`moe.py:500`](../../qwenmoe/model/moe.py#L500)), so on the baseline path
+([`moe.py:573`](../../qwenmoe/model/moe.py#L573),
+[`moe.py:552`](../../qwenmoe/model/moe.py#L552)), so on the baseline path
 each returns `aux_loss` **untouched** and this example's total stays
 exactly $0.030898$:
 
@@ -1114,7 +1114,7 @@ exactly $0.030898$:
 `forward_with_trace` then returns `(output, aux_loss, trace)`, where
 `trace` is a dict of `router_logits`, `router_probs`, `topk_indices`,
 `topk_weights`, and `expert_outputs`
-([`moe.py:566-573`](../../qwenmoe/model/moe.py#L566)).
+([`moe.py:618-625`](../../qwenmoe/model/moe.py#L618)).
 
 ---
 
@@ -1135,7 +1135,7 @@ exactly $0.030898$:
 **The production path.** `MoELayer.forward`
 ([`moe.py:447`](../../qwenmoe/model/moe.py#L447)) replaces the Step 6 Python
 loop with one call to `dispatch_batched`
-([`moe.py:472-474`](../../qwenmoe/model/moe.py#L472)): it sorts the $6$
+([`moe.py:524-526`](../../qwenmoe/model/moe.py#L524)): it sorts the $6$
 `(token, expert)` pairs by expert, lays each active expert's tokens into a
 padded grid, runs the experts as three batched matrix multiplies (`bmm`),
 masks the padding to exactly $0$, and scatter-adds back. Same maths, cost
@@ -1255,7 +1255,7 @@ flowchart LR
   experts' own outputs (Step 4c).
 
 - **Expert 3 got zero tokens — is that an error?** No. The `continue`
-  ([`moe.py:551`](../../qwenmoe/model/moe.py#L551)) skips it cleanly: it
+  ([`moe.py:603`](../../qwenmoe/model/moe.py#L603)) skips it cleanly: it
   never runs, never enters the graph, gets no gradient this step. The
   verify script proves this by perturbing $W^3$ and getting a
   byte-identical output.
@@ -1400,7 +1400,7 @@ running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

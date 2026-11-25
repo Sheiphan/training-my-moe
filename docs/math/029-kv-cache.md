@@ -461,7 +461,7 @@ $$\text{rot}([a,b],\phi) = [\,a\cos\phi - b\sin\phi,\ \ b\cos\phi + a\sin\phi\,]
 Token 3's absolute position is $3$, **not** $0$ (its index within this
 single-token call) — this is the entire reason `position_offset` exists:
 `positions = torch.arange(position_offset, position_offset + seq_len)`
-([`transformer.py:128-130`](../../qwenmoe/model/transformer.py#L128))
+([`transformer.py:134-136`](../../qwenmoe/model/transformer.py#L134))
 must hand `Attention.forward` $[3]$, not $[0]$, or the rotation below
 would be wrong and — critically — would **disagree** with the angle the
 prefill call already baked into $k_0, k_1, k_2$ sitting in the cache.
@@ -876,7 +876,7 @@ $(d_c + d_h^R)$.
 
 ### 7.1 `QwenMoEModel.forward`'s absolute-position arithmetic
 
-[`transformer.py:126-152`](../../qwenmoe/model/transformer.py#L126):
+[`transformer.py:132-159`](../../qwenmoe/model/transformer.py#L132):
 
 ```python
 seq_len = input_ids.shape[1]
@@ -1144,7 +1144,7 @@ running example (or add a token 4), rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

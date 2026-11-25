@@ -55,7 +55,7 @@ graph LR
 - `generate()` takes **one prompt string** and decodes `sequence[0]`; it has no batching.
 - The KV cache is a per-request buffer grown with `torch.cat` ([`kv_cache.py`](../qwenmoe/model/kv_cache.py)).
 - `QwenMoEModel.forward` builds **one shared 1-D `positions`** for the whole batch
-  ([`transformer.py:128`](../qwenmoe/model/transformer.py#L128)), so a batch of prompts with different lengths
+  ([`transformer.py:134`](../qwenmoe/model/transformer.py#L134)), so a batch of prompts with different lengths
   cannot be run correctly yet. That is spec task 6.
 - Padding tokens would be routed to experts like real tokens, which a dense model never has to worry about. That is
   spec task 7.

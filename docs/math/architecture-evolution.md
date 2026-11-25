@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -61,6 +61,7 @@ flowchart TB
     BENCH["Benchmark harness: percentiles, open vs closed loop"]
     PROF["Decode profile: 60 host syncs per step"]
     PADMASK["Per-row positions + padding mask"]
+    MOEPAD["MoE token_mask: pads never reach the router"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -136,6 +137,8 @@ flowchart TB
   PROF -.->|its syncs + re-stacking| BATCH
   PADMASK -.->|hides padding| ATTN
   PADMASK -.->|per-row positions| POS
+  MOEPAD -.->|drops pads first| ROUTER
+  PADMASK -.->|same batch| MOEPAD
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -147,7 +150,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
   class STREAM,SAMPLER,ROOF hardware
-  class BUDGET,BENCH,PROF,PADMASK inference
+  class BUDGET,BENCH,PROF,PADMASK,MOEPAD inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -162,7 +165,7 @@ flowchart TB
 | Embedding | [006 · Step 1 — Embedding lookup](006-full-model-assembly.md#step-1--embedding-lookup) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:54`](../../qwenmoe/model/transformer.py#L54) |
 | final RMSNorm | [006 · Step 16 — final_norm(x)](006-full-model-assembly.md#step-16--final_normx) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:56`](../../qwenmoe/model/transformer.py#L56) |
 | lm_head (tied to embedding) | [006 · Step 17 — lm_head(normed): the tied output head](006-full-model-assembly.md#step-17--lm_headnormed-the-tied-output-head) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:57`](../../qwenmoe/model/transformer.py#L57) |
-| combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:144`](../../qwenmoe/model/transformer.py#L144) |
+| combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:150`](../../qwenmoe/model/transformer.py#L150) |
 | MTP heads: extra-token prediction | [028 · Part 2 — MTP head, depth 1: MTPHead.forward, one ...](028-multi-token-prediction.md#part-2--mtp-head-depth-1-mtpheadforward-one-operation-at-a-time) | [journal 028](../../journey_of_a_model/028-multi-token-prediction.md) | [`qwenmoe/model/mtp.py:28`](../../qwenmoe/model/mtp.py#L28) |
 | attn_norm (RMSNorm) | [006 · Step 4 — Block 0: attn_norm(x) (RMSNorm, pre-norm...](006-full-model-assembly.md#step-4--block-0-attn_normx-rmsnorm-pre-norm-position) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/rmsnorm.py:8`](../../qwenmoe/model/rmsnorm.py#L8) |
 | Positional: NoPE / RoPE / ALiBi | [004 · Step 4 — Positional transform](004-attention-gqa.md#step-4--positional-transform) | [journal 004](../../journey_of_a_model/004-attention-gqa.md) | [`qwenmoe/model/positional.py:23`](../../qwenmoe/model/positional.py#L23) |
@@ -207,6 +210,7 @@ flowchart TB
 | Benchmark harness: percentiles, open vs closed loop | [048 · Part 2 — Percentiles (HAND)](048-percentiles-queues-and-the-baseline.md#part-2--percentiles-hand) | [journal 048](../../journey_of_a_model/048-the-benchmark-harness-and-the-baseline.md) | [`qwenmoe/infer/bench.py:197`](../../qwenmoe/infer/bench.py#L197) |
 | Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../journey_of_a_model/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:90`](../../scripts/profile_decode.py#L90) |
 | Per-row positions + padding mask | [050 · Part 3 — The mask of one padded row (HAND)](050-ragged-batches-positions-and-masks.md#part-3--the-mask-of-one-padded-row-hand) | [journal 050](../../journey_of_a_model/050-per-row-positions-and-padding-masks.md) | [`qwenmoe/model/attention.py:86`](../../qwenmoe/model/attention.py#L86) |
+| MoE token_mask: pads never reach the router | [051 · Part 3 — The fix (COMPUTED)](051-moe-ignores-padding.md#part-3--the-fix-computed) | [journal 051](../../journey_of_a_model/051-moe-routing-ignores-padding.md) | [`qwenmoe/model/moe.py:469`](../../qwenmoe/model/moe.py#L469) |
 
 ## Timeline
 

@@ -6,8 +6,8 @@
 `score_and_select` ([`moe.py:87-122`](../../qwenmoe/model/moe.py#L87)),
 `select_top_k` ([`moe.py:125-143`](../../qwenmoe/model/moe.py#L125)), and
 `MoELayer.forward` / `forward_with_trace`'s `last_expert_counts`
-([`moe.py:457-459`](../../qwenmoe/model/moe.py#L457),
-[`moe.py:542-544`](../../qwenmoe/model/moe.py#L542)) · plus
+([`moe.py:509-511`](../../qwenmoe/model/moe.py#L509),
+[`moe.py:594-596`](../../qwenmoe/model/moe.py#L594)) · plus
 [`qwenmoe/train/trainer.py`](../../qwenmoe/train/trainer.py)'s
 `_collect_expert_counts` ([`trainer.py:168-173`](../../qwenmoe/train/trainer.py#L168))
 and [`notebooks/07_modernized_presets.ipynb`](../../notebooks/07_modernized_presets.ipynb)'s
@@ -200,8 +200,8 @@ exact and every top-2 comparison is unambiguous (no ties).
 
 ### Step 1 — Flatten batch and sequence
 
-[`moe.py:449`](../../qwenmoe/model/moe.py#L449) /
-[`moe.py:536`](../../qwenmoe/model/moe.py#L536): `x_flat =
+[`moe.py:463`](../../qwenmoe/model/moe.py#L463) /
+[`moe.py:588`](../../qwenmoe/model/moe.py#L588): `x_flat =
 x.reshape(-1, d_model)`. A **reshape** relabels how the same underlying
 numbers are grouped into axes without moving or changing any of them —
 here it merges the `(batch=1, seq_len=3)` axes into one axis of length
@@ -344,8 +344,8 @@ derivation if you want every token's combination weight.
 
 ### Step 5 — `torch.bincount`: from selections to a count vector
 
-[`moe.py:457-459`](../../qwenmoe/model/moe.py#L457) (`forward`) and
-[`moe.py:542-544`](../../qwenmoe/model/moe.py#L542) (`forward_with_trace`,
+[`moe.py:509-511`](../../qwenmoe/model/moe.py#L509) (`forward`) and
+[`moe.py:594-596`](../../qwenmoe/model/moe.py#L594) (`forward_with_trace`,
 identical code, run independently):
 
 ```python
@@ -397,7 +397,7 @@ layer1 last_expert_counts:                      [2, 2, 1, 1]
 `forward` ([`moe.py:447`](../../qwenmoe/model/moe.py#L447)) runs every
 routed expert as a handful of batched matrix multiplies via
 `dispatch_batched` (doc [027](027-batched-expert-computation.md));
-`forward_with_trace` ([`moe.py:528`](../../qwenmoe/model/moe.py#L528))
+`forward_with_trace` ([`moe.py:580`](../../qwenmoe/model/moe.py#L580))
 loops over experts explicitly, for the visualizer's benefit. Both paths
 recompute `last_expert_counts` from the *same* `topk_indices`
 independently (lines 457-459 vs. 542-544), so they should agree
@@ -726,7 +726,7 @@ pressure — not the measurement — is what pulls them there.
 **Zero new parameters, zero new losses.** Everything in Part 3 is a
 read-only function of `last_expert_counts`, which `MoELayer.forward`
 already computes for the (pre-existing) balancer update
-([`moe.py:460-465`](../../qwenmoe/model/moe.py#L460)) — the balance
+([`moe.py:512-517`](../../qwenmoe/model/moe.py#L512)) — the balance
 statistics add no gradient path and cost nothing at training time; they
 run once, after the fact, over whatever the trainer already logged.
 
@@ -970,7 +970,7 @@ All assertions passed.
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

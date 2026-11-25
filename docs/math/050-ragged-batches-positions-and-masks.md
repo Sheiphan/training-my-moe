@@ -190,7 +190,7 @@ statistics and, in training mode, the balancer. That is task 7.
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [049 Where the decode step goes](049-where-the-decode-step-goes.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [049 Where the decode step goes](049-where-the-decode-step-goes.md) · next: [051 The MoE ignores padding](051-moe-ignores-padding.md) →
 
 **This doc adds to the architecture:** left-padded layout of three prompts, why RoPE/ALiBi ignore a constant shift, the padding mask of one row, and where per-row positions are actually needed. (Code: `qwenmoe/model/attention.py, positional.py, transformer.py`.)
 
@@ -202,11 +202,11 @@ statistics and, in training mode, the balancer. That is task 7.
 
 **Verified by:** [`verify_050_ragged_batches_positions_and_masks.py`](verify_050_ragged_batches_positions_and_masks.py) (`uv run python docs/math/verify_050_ragged_batches_positions_and_masks.py`); latest results in [verify-status.md](verify-status.md).
 
-**Example continuity:** Hand-worked three-prompt layout; the real seeded tiny model compared with each row run alone. Journal 051 (task 7, MoE padding) will extend it. See the [example-family map](README.md#which-example-does-each-doc-use).
+**Example continuity:** Hand-worked three-prompt layout; the real seeded tiny model compared with each row run alone. See the [example-family map](README.md#which-example-does-each-doc-use).
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

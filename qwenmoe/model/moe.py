@@ -444,10 +444,62 @@ class MoELayer(nn.Module):
         )
         self.balancer = build_balancer(config)
 
-    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def forward(
+        self, x: torch.Tensor, token_mask: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """`token_mask` (inference spec task 7; `None` = every token is real,
+        which is exactly the original code): a `(batch, seq_len)` **bool**
+        tensor, `False` marking padding. Padding is a token like any other to a
+        router, so without this it is routed, counted in the load statistics,
+        folded into the balancer's update and the aux loss, and makes experts
+        that no real token chose get read. With the mask, padded positions are
+        dropped *before* the router, so none of that happens, and they receive
+        zeros back (the residual connection then passes their hidden state
+        through unchanged). Real tokens' outputs are the same either way: this
+        repo's routing is per token and has no expert capacity limit, so a pad
+        cannot evict a real token. What the mask fixes is the statistics, the
+        balancer, the aux loss and the expert weights that get read."""
         batch, seq_len, d_model = x.shape
         x_flat = x.reshape(-1, d_model)
+        if token_mask is not None:
+            return self._forward_masked(x, x_flat, token_mask)
+        output, aux_loss = self._route_and_combine(x_flat, seq_len)
+        return output.view(batch, seq_len, d_model), aux_loss
 
+    def _forward_masked(
+        self, x: torch.Tensor, x_flat: torch.Tensor, token_mask: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        batch, seq_len, d_model = x.shape
+        if token_mask.dtype != torch.bool or token_mask.shape != (batch, seq_len):
+            raise ValueError(
+                f"token_mask must be a bool tensor of shape {(batch, seq_len)}, "
+                f"got {token_mask.dtype} {tuple(token_mask.shape)}"
+            )
+        if self.seq_balance_loss_weight > 0 and hasattr(self.balancer, "sequence_balance_loss"):
+            raise NotImplementedError(
+                "the per-sequence balance loss needs every row to be a full sequence; "
+                "it cannot be combined with a token_mask"
+            )
+        real = token_mask.reshape(-1).nonzero(as_tuple=True)[0]
+        output = torch.zeros_like(x_flat)
+        if real.numel() == 0:
+            # Nothing was routed: report zero load rather than the previous call's counts.
+            self.last_expert_counts = torch.zeros(
+                self.n_routed_experts, dtype=torch.long, device=x.device
+            )
+            return output.view(batch, seq_len, d_model), None
+        routed, aux_loss = self._route_and_combine(x_flat[real], seq_len)
+        output = output.index_copy(0, real, routed.to(output.dtype))
+        return output.view(batch, seq_len, d_model), aux_loss
+
+    def _route_and_combine(
+        self, x_flat: torch.Tensor, seq_len: int
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """The MoE computation on a flat `(n_tokens, d_model)` batch: route,
+        record load, update the balancer, run routed and shared experts, return
+        the flat output and the aux loss. Moved out of `forward` unchanged so
+        the masked path can run it on the real tokens only."""
+        d_model = x_flat.shape[-1]
         router_logits = self.router(x_flat)
         topk_indices, topk_weights, routing_probs = score_and_select(
             router_logits, self.balancer, self.top_k, self.router_scoring
@@ -477,7 +529,7 @@ class MoELayer(nn.Module):
         for expert in self.shared_experts:
             shared_output = shared_output + expert(x_flat)
 
-        output = (routed_output + shared_output).view(batch, seq_len, d_model)
+        output = routed_output + shared_output
         aux_loss = self.balancer.aux_loss(routing_probs, topk_indices)
         aux_loss = self._add_router_z_loss(aux_loss, router_logits)
         aux_loss = self._add_seq_balance_loss(aux_loss, routing_probs, topk_indices, seq_len)

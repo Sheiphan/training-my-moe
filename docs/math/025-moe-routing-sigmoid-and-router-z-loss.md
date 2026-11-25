@@ -20,7 +20,7 @@ set them aside. This document is those three variants, derived in full:
    ([`moe.py:112-114`](../../qwenmoe/model/moe.py#L112)) — score each expert
    independently instead of through one shared softmax competition;
 2. **the router z-loss** — `MoELayer._add_router_z_loss`
-   ([`moe.py:510-526`](../../qwenmoe/model/moe.py#L510)) — a penalty that
+   ([`moe.py:562-578`](../../qwenmoe/model/moe.py#L562)) — a penalty that
    keeps router logits from drifting to sizes that overflow low-precision
    matmuls;
 3. **the config-driven auxiliary-loss weight** — `build_balancer`
@@ -443,7 +443,7 @@ effect isolated to one bias, one token, fully by hand.
 ## Part 4 — Consequence: same experts run, different blend, different output
 
 Because `topk_indices` came out identical (§3.1), the rest of `forward_with_
-trace`'s per-expert loop ([`moe.py:546-559`](../../qwenmoe/model/moe.py#L546),
+trace`'s per-expert loop ([`moe.py:598-611`](../../qwenmoe/model/moe.py#L598),
 doc 005 §Steps 6-7 — unchanged code) dispatches **the same tokens to the
 same experts** under both scorings: expert 0 still runs on tokens $\{0,1,2\}$,
 expert 1 on token $\{0\}$, expert 2 on tokens $\{1,2\}$, expert 3 is idle.
@@ -536,7 +536,7 @@ value only.
 
 ## Part 5 — The router z-loss, derived from zero
 
-Code ([`moe.py:510-526`](../../qwenmoe/model/moe.py#L510)):
+Code ([`moe.py:562-578`](../../qwenmoe/model/moe.py#L562)):
 
 ```python
 def _add_router_z_loss(self, aux_loss, router_logits):
@@ -692,7 +692,7 @@ numbers, same qualitative "no-op, mild, then dominant" progression.)
 ### 5.4 Where it lands in the code path
 
 - **`router_z_loss_weight = 0` (the default) is a true no-op.** The `if`
-  guard at [`moe.py:521`](../../qwenmoe/model/moe.py#L521) returns
+  guard at [`moe.py:573`](../../qwenmoe/model/moe.py#L573) returns
   `aux_loss` untouched — measured: `aux_loss` is **byte-identical**
   ($0.030898246914...$ both with and without the guard active) to the
   Part 4 softmax value, not merely close.
@@ -947,7 +947,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

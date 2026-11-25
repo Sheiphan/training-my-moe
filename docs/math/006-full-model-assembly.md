@@ -269,7 +269,7 @@ it line by line. Where a line calls a sub-layer whose *interior* is
 another entry's job, we note the shape change and quote the sub-layer's
 output from the verify script (which runs the real module). The verify
 script also runs
-[`forward_with_trace`](../../qwenmoe/model/transformer.py#L212) — the
+[`forward_with_trace`](../../qwenmoe/model/transformer.py#L219) — the
 inspectable twin that uses the explicit attention and per-expert MoE paths
 — and confirms the two agree to $3.0\times10^{-7}$ on this example.
 
@@ -318,7 +318,7 @@ flowchart TB
 
 ### Step 1 — Embedding lookup
 
-**Code** ([`transformer.py:143`](../../qwenmoe/model/transformer.py#L143)):
+**Code** ([`transformer.py:149`](../../qwenmoe/model/transformer.py#L149)):
 `x = self.embedding(input_ids)`.
 
 **Derive.** A token id is a bare integer — it carries no notion of
@@ -347,7 +347,7 @@ Ledger: `x : (1, 3, 4)`.
 
 ### Step 2 — Positions
 
-**Code** ([`transformer.py:128-130`](../../qwenmoe/model/transformer.py#L128)):
+**Code** ([`transformer.py:134-136`](../../qwenmoe/model/transformer.py#L134)):
 
 ```python
 positions = torch.arange(position_offset, position_offset + seq_len, device=...)
@@ -362,7 +362,7 @@ Two design points, both from the journal entry:
 
 - **Computed once here, threaded to every block.** The loop passes the
   *same* `positions` object into `block(x, positions, ...)` for every $\ell$
-  ([`transformer.py:146`](../../qwenmoe/model/transformer.py#L146)).
+  ([`transformer.py:152`](../../qwenmoe/model/transformer.py#L152)).
   Building it once guarantees every layer labels token positions
   identically — essential for any position-dependent attention (RoPE,
   ALiBi) to be consistent across depth.
@@ -381,7 +381,7 @@ Two design points, both from the journal entry:
 
 ### Step 3 — Document mask
 
-**Code** ([`transformer.py:141`](../../qwenmoe/model/transformer.py#L141)):
+**Code** ([`transformer.py:147`](../../qwenmoe/model/transformer.py#L147)):
 
 ```python
 document_mask = build_document_mask(segment_ids) if segment_ids is not None else None
@@ -666,7 +666,7 @@ on its tokens, recombines with the gate weights, adds the shared experts
 **auxiliary loss**. **Every line is derived in
 [entry 005](005-moe-layer.md).** With default `router_z_loss_weight=0` and
 `seq_balance_loss_weight=0`, the two extra loss terms
-([`moe.py:482-483`](../../qwenmoe/model/moe.py#L482)) are no-ops. In
+([`moe.py:534-535`](../../qwenmoe/model/moe.py#L534)) are no-ops. In
 `eval()` (how the verify script runs), `balancer.update()` is not called;
 it is a no-op for `aux_loss` balancing anyway.
 
@@ -769,7 +769,7 @@ first return value** — the block output. `TransformerBlock.forward`
 returns `(x, aux_loss)`
 ([`block.py:41`](../../qwenmoe/model/block.py#L41)); back in
 `QwenMoEModel.forward`, `aux_loss` is appended to `aux_losses`
-([`transformer.py:153-154`](../../qwenmoe/model/transformer.py#L153)).
+([`transformer.py:160-161`](../../qwenmoe/model/transformer.py#L160)).
 
 **Trace.** `(1,3,4) + (1,3,4)` → `x : (1,3,4)`.
 
@@ -780,7 +780,7 @@ Ledger: `x : (1,3,4)` (block-0 output); `aux_losses = [0.01191779]`.
 ### Steps 10–15 — Block 1
 
 **Code:** the loop's second iteration
-([`transformer.py:145`](../../qwenmoe/model/transformer.py#L145)),
+([`transformer.py:151`](../../qwenmoe/model/transformer.py#L151)),
 `i = 1`, `block = self.blocks[1]`. Identical structure, its **own**
 parameters (pinned to the same values here — see §1.4). The input is
 block 0's output from Step 9.
@@ -829,7 +829,7 @@ Row 0 is *still* proportional to $[0,1,0,1]$: with our weights, position
 pinned weights, but it makes position 0 the clean thread to follow.
 
 After the loop, `aux_losses = [0.01191779, 0.01093043]` and
-([`transformer.py:156`](../../qwenmoe/model/transformer.py#L156))
+([`transformer.py:163`](../../qwenmoe/model/transformer.py#L163))
 `trunk_hidden = x` is saved (it is MTP depth-1's input — inert here,
 `mtp_depth=0`).
 
@@ -839,7 +839,7 @@ Ledger: `x : (1,3,4)` (block-1 output, = `trunk_hidden`).
 
 ### Step 16 — `final_norm(x)`
 
-**Code** ([`transformer.py:157`](../../qwenmoe/model/transformer.py#L157)):
+**Code** ([`transformer.py:164`](../../qwenmoe/model/transformer.py#L164)):
 `normed = self.final_norm(x)`.
 
 **Derive.** Same `RMSNorm` operation once more. **Why a model-level norm
@@ -880,7 +880,7 @@ Ledger: `normed : (1,3,4)`.
 
 ### Step 17 — `lm_head(normed)`: the tied output head
 
-**Code** ([`transformer.py:158`](../../qwenmoe/model/transformer.py#L158)):
+**Code** ([`transformer.py:165`](../../qwenmoe/model/transformer.py#L165)):
 `logits = self.lm_head(normed)`.
 
 **Derive — what the head computes.** `self.lm_head` is
@@ -966,7 +966,7 @@ Ledger: `logits : (1,3,6)`.
 
 ### Step 18 — Combine the per-block auxiliary losses (mean, not sum)
 
-**Code** ([`transformer.py:159`](../../qwenmoe/model/transformer.py#L159)):
+**Code** ([`transformer.py:166`](../../qwenmoe/model/transformer.py#L166)):
 
 ```python
 combined_aux_loss = torch.stack(aux_losses).mean() if aux_losses else None
@@ -1004,7 +1004,7 @@ Ledger: `aux_loss : ()` = `0.01142411`.
 
 ### Step 19 — Multi-Token-Prediction heads (skipped)
 
-**Code** ([`transformer.py:162`](../../qwenmoe/model/transformer.py#L162)):
+**Code** ([`transformer.py:169`](../../qwenmoe/model/transformer.py#L169)):
 `if self.mtp_heads and self.training and targets is not None:`.
 
 **Derive.** `mtp_depth = 0` ⇒ `self.mtp_heads` is an empty `nn.ModuleList`
@@ -1019,7 +1019,7 @@ auxiliary objective with its own derivation; out of scope here.)
 
 ### Step 20 — Return
 
-**Code** ([`transformer.py:168`](../../qwenmoe/model/transformer.py#L168)):
+**Code** ([`transformer.py:175`](../../qwenmoe/model/transformer.py#L175)):
 `return logits, extras`.
 
 $$
@@ -1256,7 +1256,7 @@ All assertions passed -- every number in 006-full-model-assembly.md is real.
 The two model paths — fused
 [`forward`](../../qwenmoe/model/transformer.py#L91) (SDPA + batched MoE
 dispatch) and explicit
-[`forward_with_trace`](../../qwenmoe/model/transformer.py#L212) — agree to
+[`forward_with_trace`](../../qwenmoe/model/transformer.py#L219) — agree to
 $3.0\times10^{-7}$ (last-digit float reordering inside the fused kernels),
 and both match the by-hand logits.
 
@@ -1297,7 +1297,7 @@ and both match the by-hand logits.
 
 - **`torch.stack(aux_losses).mean()` — what if a block returned `None`?**
   `QwenMoEModel.forward` only appends non-`None` losses
-  ([`transformer.py:153`](../../qwenmoe/model/transformer.py#L153)); if
+  ([`transformer.py:160`](../../qwenmoe/model/transformer.py#L160)); if
   *every* block's balancer returns `None` (the loss-free balancer with
   every extra term off), `aux_losses` is empty and `combined_aux_loss` is
   `None`. Our `aux_loss` balancer always returns a number, so we always
@@ -1408,7 +1408,7 @@ If you change the running example, rerun it.*
 | Embedding | [006 · Step 1 — Embedding lookup](006-full-model-assembly.md#step-1--embedding-lookup) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:54`](../../qwenmoe/model/transformer.py#L54) |
 | final RMSNorm | [006 · Step 16 — final_norm(x)](006-full-model-assembly.md#step-16--final_normx) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:56`](../../qwenmoe/model/transformer.py#L56) |
 | lm_head (tied to embedding) | [006 · Step 17 — lm_head(normed): the tied output head](006-full-model-assembly.md#step-17--lm_headnormed-the-tied-output-head) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:57`](../../qwenmoe/model/transformer.py#L57) |
-| combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:144`](../../qwenmoe/model/transformer.py#L144) |
+| combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:150`](../../qwenmoe/model/transformer.py#L150) |
 | attn_norm (RMSNorm) | [006 · Step 4 — Block 0: attn_norm(x) (RMSNorm, pre-norm...](006-full-model-assembly.md#step-4--block-0-attn_normx-rmsnorm-pre-norm-position) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/rmsnorm.py:8`](../../qwenmoe/model/rmsnorm.py#L8) |
 | residual add: x + attention | [006 · Step 6 — Block 0: residual add around attention](006-full-model-assembly.md#step-6--block-0-residual-add-around-attention) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:35`](../../qwenmoe/model/block.py#L35) |
 | moe_norm (RMSNorm) | [006 · Step 7 — Block 0: moe_norm(x) (RMSNorm again, bef...](006-full-model-assembly.md#step-7--block-0-moe_normx-rmsnorm-again-before-the-moe) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:28`](../../qwenmoe/model/block.py#L28) |
@@ -1420,7 +1420,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

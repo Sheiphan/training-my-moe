@@ -97,6 +97,7 @@ class QwenMoEModel(nn.Module):
         segment_ids: torch.Tensor | None = None,
         positions: torch.Tensor | None = None,
         attn_mask: torch.Tensor | None = None,
+        token_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, dict]:
         """`kv_caches` / `position_offset` (moe-modernization Requirement 8,
         both inert defaults): `generate(use_kv_cache=True)` passes one cache
@@ -122,6 +123,11 @@ class QwenMoEModel(nn.Module):
         `build_padding_mask`; it composes with `segment_ids`' document mask.
         Not supported together with MTP training (`targets` and `mtp_depth >
         0`), whose heads index positions along one shared axis.
+
+        `token_mask` (inference spec task 7, `None` by default): a `(batch,
+        seq_len)` bool tensor, `False` = padding. Padded positions are kept out
+        of the MoE routing in every layer (see `MoELayer.forward`); attention
+        still needs `attn_mask` to keep real tokens from reading them.
         """
         seq_len = input_ids.shape[1]
         if positions is None:
@@ -149,6 +155,7 @@ class QwenMoEModel(nn.Module):
                 kv_cache=kv_caches[i] if kv_caches else None,
                 document_mask=document_mask,
                 attn_mask=attn_mask,
+                token_mask=token_mask,
             )
             if aux_loss is not None:
                 aux_losses.append(aux_loss)

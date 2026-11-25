@@ -33,9 +33,9 @@ trade-off: **maximum detail, minimum summarising**. We
    **do the arithmetic on paper**, digit by digit, and check it against
    the real modules;
 4. then walk `QwenMoEModel._mtp_losses`
-   ([`transformer.py:170-210`](../../qwenmoe/model/transformer.py#L170))
+   ([`transformer.py:177-217`](../../qwenmoe/model/transformer.py#L177))
    and `forward`'s gating
-   ([`transformer.py:162-166`](../../qwenmoe/model/transformer.py#L162))
+   ([`transformer.py:169-173`](../../qwenmoe/model/transformer.py#L169))
    to show the per-depth losses this document derives by hand are
    *exactly* what those real methods compute, in every one of the four
    train/eval/targets/no-targets states; and
@@ -262,7 +262,7 @@ flowchart TB
 
 ### Step 1 — Slice the inputs to this depth's usable length
 
-Code ([`transformer.py:192-199`](../../qwenmoe/model/transformer.py#L192)):
+Code ([`transformer.py:199-206`](../../qwenmoe/model/transformer.py#L199)):
 
 ```python
 usable = seq_len - depth                                      # 3 - 1 = 2
@@ -697,7 +697,7 @@ no separate arithmetic path to disagree).
 
 ### Step 11 — Project through the shared `lm_head`
 
-Code ([`transformer.py:201`](../../qwenmoe/model/transformer.py#L201)):
+Code ([`transformer.py:208`](../../qwenmoe/model/transformer.py#L208)):
 `depth_logits = self.lm_head(new_hidden).float()`. Since
 `tie_word_embeddings=True` and $E=I_4$ here (§1.2),
 `lm_head(v) = v\,E^\top = v\,I = v$ **exactly** — this depth's logits
@@ -709,7 +709,7 @@ when it matters.)
 
 ### Step 12 — Cross-entropy, per position
 
-Code ([`transformer.py:202-208`](../../qwenmoe/model/transformer.py#L202)):
+Code ([`transformer.py:209-215`](../../qwenmoe/model/transformer.py#L209)):
 
 ```python
 depth_target = targets[:, depth : depth + usable]              # targets[:, 1:3] = [C, D]
@@ -743,7 +743,7 @@ agree to `torch.allclose(..., atol=1e-6)`).
 
 ### 3.1 Why depth 2's `hidden` is depth 1's *output*
 
-Code ([`transformer.py:191-209`](../../qwenmoe/model/transformer.py#L191)):
+Code ([`transformer.py:198-216`](../../qwenmoe/model/transformer.py#L198)):
 
 ```python
 hidden = trunk_hidden
@@ -885,7 +885,7 @@ this series reports for this kind of check).
 
 ### 4.1 `_mtp_losses` reproduces Parts 2–3 exactly
 
-Code ([`transformer.py:170-210`](../../qwenmoe/model/transformer.py#L170))
+Code ([`transformer.py:177-217`](../../qwenmoe/model/transformer.py#L177))
 is *precisely* the loop just walked by hand: slice (Part 2 Step 1),
 call the head (Steps 2–10), project + cross-entropy (Steps 11–12),
 `hidden = new_hidden` (Part 3 §3.1), `break` if `usable < 1` (not
@@ -903,7 +903,7 @@ line by line, not a separate implementation to merely agree with.
 
 ### 4.2 `QwenMoEModel.forward`'s MTP gate, every branch
 
-Code ([`transformer.py:162-166`](../../qwenmoe/model/transformer.py#L162)):
+Code ([`transformer.py:169-173`](../../qwenmoe/model/transformer.py#L169)):
 
 ```python
 if self.mtp_heads and self.training and targets is not None:
@@ -1042,7 +1042,7 @@ show" the effect that matters at real scale.
 - **Would depth 3 (a third MTP head) ever use `trunk_hidden`'s row 2
   (`h2`) in this 3-token example?** No — `usable = seq_len - depth` would
   be $0$ at depth 3 (`3-3=0`), so `_mtp_losses`'s `if usable < 1: break`
-  ([`transformer.py:194-195`](../../qwenmoe/model/transformer.py#L194))
+  ([`transformer.py:201-202`](../../qwenmoe/model/transformer.py#L201))
   stops the loop before a third head even runs. `h2` only becomes
   reachable with a longer sequence or shallower `mtp_depth`.
 - **Why does `hidden_norm` barely change `hidden_in2` (§3.2)?** Because
@@ -1159,7 +1159,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

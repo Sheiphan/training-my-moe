@@ -497,7 +497,7 @@ loading pattern `scripts/export_trace.py::_build_variant_data` uses
 ([`export_trace.py:229-238`](../../scripts/export_trace.py#L229)):
 `load_checkpoint` → `QwenMoEModel(cfg)` → `load_state_dict` → tokenizer
 from `checkpoint["tokenizer_meta"]` → `model.forward_with_trace(ids)`
-([`transformer.py:212`](../../qwenmoe/model/transformer.py#L212), which
+([`transformer.py:219`](../../qwenmoe/model/transformer.py#L219), which
 runs `_layer_stats`'s exact same formula on `bundle.layers[i]
 .attn_scores_pre_mask` for `i` in `0..5`).
 
@@ -701,7 +701,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

@@ -30,13 +30,13 @@ class TransformerBlock(nn.Module):
 
     def forward(
         self, x: torch.Tensor, positions: torch.Tensor, kv_cache=None, document_mask=None,
-        attn_mask=None,
+        attn_mask=None, token_mask=None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         x = x + self.attn(
             self.attn_norm(x), positions, kv_cache=kv_cache, document_mask=document_mask,
             attn_mask=attn_mask,
         )
-        moe_out, aux_loss = self.moe(self.moe_norm(x))
+        moe_out, aux_loss = self.moe(self.moe_norm(x), token_mask=token_mask)
         x = x + moe_out
         return x, aux_loss
 

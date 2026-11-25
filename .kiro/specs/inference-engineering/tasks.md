@@ -120,7 +120,8 @@
     for three prompts.
   - Syllabus week 7 prerequisite. _Requirements: 2.2, 2.4_
 
-- [ ] 7. MoE routing ignores padding
+- [x] 7. MoE routing ignores padding
+  - **Status: done (journal 051). This repo has no expert-capacity limit, so the leak is in the statistics, balancer, aux loss and experts read, not in real tokens' outputs.**
   - `MoELayer.forward` (both `dispatch_batched` and the loop path) honors
     `token_mask`: masked positions are dropped before routing, take no expert
     capacity, are excluded from load statistics and balancer updates, and

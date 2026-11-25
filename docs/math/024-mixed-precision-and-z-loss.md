@@ -827,10 +827,10 @@ before moe-modernization task 8, exactly as the journal states.
 
 ### 6.5 A note on the other (trace) code path
 
-`MoELayer.forward_with_trace` ([`moe.py:528-573`](../../qwenmoe/model/moe.py#L528))
+`MoELayer.forward_with_trace` ([`moe.py:580-625`](../../qwenmoe/model/moe.py#L580))
 keeps an older, explicit per-expert Python loop instead of
 `dispatch_batched`, and its own scatter-add
-([`moe.py:555`](../../qwenmoe/model/moe.py#L555)) does **not** carry the
+([`moe.py:607`](../../qwenmoe/model/moe.py#L607)) does **not** carry the
 `.to(routed_output.dtype)` cast. This is harmless *today* only because
 `forward_with_trace` is used solely for the visualization / doc
 trace path, which this codebase never calls from inside an autocast
@@ -1136,7 +1136,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

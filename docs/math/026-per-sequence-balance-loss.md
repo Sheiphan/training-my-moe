@@ -3,7 +3,7 @@
 **Companion to:** [`journey_of_a_model/026-per-sequence-balance-loss.md`](../../journey_of_a_model/026-per-sequence-balance-loss.md)
 · **Code:** [`qwenmoe/model/moe.py`](../../qwenmoe/model/moe.py) —
 `LossFreeBalancer.sequence_balance_loss` ([`moe.py:241-280`](../../qwenmoe/model/moe.py#L241))
-and `MoELayer._add_seq_balance_loss` ([`moe.py:486-508`](../../qwenmoe/model/moe.py#L486))
+and `MoELayer._add_seq_balance_loss` ([`moe.py:538-560`](../../qwenmoe/model/moe.py#L538))
 · **Every number here is reproduced by:**
 [`verify_026_per_sequence_balance_loss.py`](verify_026_per_sequence_balance_loss.py)
 (`uv run python docs/math/verify_026_per_sequence_balance_loss.py`)
@@ -20,7 +20,7 @@ opposite trade-off: **maximum detail, minimum summarising**. We
 1. fix one tiny, fully-written-out batch and one router weight,
 2. push it through **every single line** of `MoELayer.forward_with_trace`
    that feeds `LossFreeBalancer.sequence_balance_loss`
-   ([`moe.py:528`](../../qwenmoe/model/moe.py#L528)), then walk that
+   ([`moe.py:580`](../../qwenmoe/model/moe.py#L580)), then walk that
    function itself line by line,
 3. for every operation — a reshape, a `one_hot`, a mean, a dot product —
    first derive *why* it has the form it does, then do the arithmetic on
@@ -230,11 +230,11 @@ in this document.
 
 ## Part 2 — The forward pass, one operation at a time
 
-`MoELayer.forward_with_trace` ([`moe.py:528`](../../qwenmoe/model/moe.py#L528))
+`MoELayer.forward_with_trace` ([`moe.py:580`](../../qwenmoe/model/moe.py#L580))
 is the path we walk (it's the one with named intermediates; the batched
 production path `forward` computes the identical maths for this loss —
-both call the same `_add_seq_balance_loss`, [`moe.py:483`](../../qwenmoe/model/moe.py#L483)
-and [`moe.py:564`](../../qwenmoe/model/moe.py#L564)).
+both call the same `_add_seq_balance_loss`, [`moe.py:535`](../../qwenmoe/model/moe.py#L535)
+and [`moe.py:616`](../../qwenmoe/model/moe.py#L616)).
 
 **Shape ledger — start:** `x (2, 3, 2)`.
 
@@ -242,7 +242,7 @@ and [`moe.py:564`](../../qwenmoe/model/moe.py#L564)).
 
 ### Step 1 — Flatten batch and sequence
 
-Code ([`moe.py:535-536`](../../qwenmoe/model/moe.py#L535)):
+Code ([`moe.py:587-588`](../../qwenmoe/model/moe.py#L587)):
 
 ```python
 batch, seq_len, d_model = x.shape          # 2, 3, 2
@@ -269,7 +269,7 @@ that reshape correctly recover "which 3 rows belong to sequence 0."
 
 ### Step 2 — Router logits
 
-Code ([`moe.py:538`](../../qwenmoe/model/moe.py#L538)):
+Code ([`moe.py:590`](../../qwenmoe/model/moe.py#L590)):
 
 ```python
 router_logits = self.router(x_flat)     # x_flat @ W_router.T
@@ -303,7 +303,7 @@ return base + self.bias                     # bias: a zero-initialized buffer
 zeros ([`moe.py:217`](../../qwenmoe/model/moe.py#L217)), and
 `forward_with_trace` **never calls `balancer.update`** (only the
 production `forward` does, and only in `self.training` mode —
-[`moe.py:460-465`](../../qwenmoe/model/moe.py#L460)). So for this whole
+[`moe.py:512-517`](../../qwenmoe/model/moe.py#L512)). So for this whole
 example `selection_scores == routing_probs` exactly: the bias adds
 nothing, and top-1 selection is decided purely by the softmax
 probabilities.
@@ -378,7 +378,7 @@ so it's just $1.0$ for every token; derivation in
 all, only `routing_probs` and `topk_indices`.
 
 Also computed here but **not part of this loss**: `last_expert_counts`
-([`moe.py:542-544`](../../qwenmoe/model/moe.py#L542)), a `bincount` over
+([`moe.py:594-596`](../../qwenmoe/model/moe.py#L594)), a `bincount` over
 *all six tokens flattened together* — $[3, 3]$ in our example (3 tokens
 picked expert 0, 3 picked expert 1). Don't confuse this global count
 with the per-sequence $f_i$ computed in Step 10 below: it's precisely
@@ -391,7 +391,7 @@ per-sequence view is needed at all.
 
 ### Step 5 — `balancer.aux_loss` — always `None` here
 
-Code ([`moe.py:562`](../../qwenmoe/model/moe.py#L562) →
+Code ([`moe.py:614`](../../qwenmoe/model/moe.py#L614) →
 `LossFreeBalancer.aux_loss`, [`moe.py:236-239`](../../qwenmoe/model/moe.py#L236)):
 
 ```python
@@ -409,8 +409,8 @@ So immediately before the per-sequence term is added, `aux_loss` is
 
 ### Step 6 — Router z-loss — no-op here
 
-Code ([`moe.py:563`](../../qwenmoe/model/moe.py#L563) →
-`_add_router_z_loss`, [`moe.py:510-526`](../../qwenmoe/model/moe.py#L510)):
+Code ([`moe.py:615`](../../qwenmoe/model/moe.py#L615) →
+`_add_router_z_loss`, [`moe.py:562-578`](../../qwenmoe/model/moe.py#L562)):
 
 ```python
 if self.router_z_loss_weight <= 0:      # our config: 0.0
@@ -425,7 +425,7 @@ journal [025](../../journey_of_a_model/025-moe-routing-sigmoid-and-router-z-loss
 
 ### Step 7 — `_add_seq_balance_loss`: the gating logic
 
-Code ([`moe.py:486-508`](../../qwenmoe/model/moe.py#L486)):
+Code ([`moe.py:538-560`](../../qwenmoe/model/moe.py#L538)):
 
 ```python
 def _add_seq_balance_loss(self, aux_loss, routing_probs, topk_indices, seq_len):
@@ -1103,7 +1103,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-051). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
