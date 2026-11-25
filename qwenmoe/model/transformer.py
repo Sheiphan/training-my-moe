@@ -95,6 +95,8 @@ class QwenMoEModel(nn.Module):
         kv_caches: list | None = None,
         position_offset: int = 0,
         segment_ids: torch.Tensor | None = None,
+        positions: torch.Tensor | None = None,
+        attn_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, dict]:
         """`kv_caches` / `position_offset` (moe-modernization Requirement 8,
         both inert defaults): `generate(use_kv_cache=True)` passes one cache
@@ -109,11 +111,33 @@ class QwenMoEModel(nn.Module):
         to every block, so a token never attends across a packed-document
         boundary. `segment_ids=None` -> `document_mask=None` everywhere ->
         byte-identical to the pre-spec forward (Requirement 10.3).
+
+        `positions` and `attn_mask` (inference spec task 6, both `None` by
+        default, in which case this is exactly the forward above): a batch of
+        prompts of different lengths, left-padded to one width, needs a
+        position per token *per row* and a mask that hides the padding.
+        `positions` is `(batch, seq_len)`; with it given, `position_offset`
+        must stay 0 (it would be a second, conflicting source of positions).
+        `attn_mask` is an additive `(batch, 1, seq_len, kv_len)` mask, see
+        `build_padding_mask`; it composes with `segment_ids`' document mask.
+        Not supported together with MTP training (`targets` and `mtp_depth >
+        0`), whose heads index positions along one shared axis.
         """
         seq_len = input_ids.shape[1]
-        positions = torch.arange(
-            position_offset, position_offset + seq_len, device=input_ids.device
-        )
+        if positions is None:
+            positions = torch.arange(
+                position_offset, position_offset + seq_len, device=input_ids.device
+            )
+        else:
+            if position_offset != 0:
+                raise ValueError("pass either `positions` or a non-zero `position_offset`, not both")
+            if positions.shape != input_ids.shape:
+                raise ValueError(
+                    f"positions must have shape {tuple(input_ids.shape)} (batch, seq_len), "
+                    f"got {tuple(positions.shape)}"
+                )
+            if self.mtp_heads and self.training and targets is not None:
+                raise ValueError("per-row `positions` are not supported together with MTP training")
         document_mask = build_document_mask(segment_ids) if segment_ids is not None else None
 
         x = self.embedding(input_ids)
@@ -124,6 +148,7 @@ class QwenMoEModel(nn.Module):
                 positions,
                 kv_cache=kv_caches[i] if kv_caches else None,
                 document_mask=document_mask,
+                attn_mask=attn_mask,
             )
             if aux_loss is not None:
                 aux_losses.append(aux_loss)

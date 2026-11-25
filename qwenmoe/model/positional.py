@@ -33,18 +33,30 @@ class RotaryEmbedding(nn.Module):
 
     def _angles(self, positions: torch.Tensor) -> torch.Tensor:
         """(seq_len, head_dim) rotation angles -- shared by `apply_to_qk`
-        and `positional_trace` so there's one computation to keep in sync."""
+        and `positional_trace` so there's one computation to keep in sync.
+
+        `positions` may also be `(batch, seq_len)` -- one position per token
+        *per row*, which a batch of different-length prompts needs (inference
+        spec task 6) -- giving `(batch, seq_len, head_dim)`. The 1-D branch is
+        the original code, untouched."""
         positions = positions.to(device=self.inv_freq.device, dtype=torch.float32)
-        freqs = torch.outer(positions, self.inv_freq)  # (seq_len, head_dim/2)
-        return torch.cat((freqs, freqs), dim=-1)       # (seq_len, head_dim)
+        if positions.ndim == 1:
+            freqs = torch.outer(positions, self.inv_freq)  # (seq_len, head_dim/2)
+        else:
+            freqs = positions[..., None] * self.inv_freq   # (batch, seq_len, head_dim/2)
+        return torch.cat((freqs, freqs), dim=-1)
 
     def apply_to_qk(
         self, q: torch.Tensor, k: torch.Tensor, positions: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """q, k: (..., seq_len, head_dim); positions: (seq_len,) token indices."""
+        """q, k: (..., seq_len, head_dim); positions: (seq_len,) token indices,
+        or (batch, seq_len) for per-row positions (then q, k are
+        `(batch, heads, seq_len, head_dim)` and cos/sin gain a head axis)."""
         emb = self._angles(positions).to(q.device)
         cos = emb.cos().to(q.dtype)
         sin = emb.sin().to(q.dtype)
+        if positions.ndim == 2:
+            cos, sin = cos.unsqueeze(1), sin.unsqueeze(1)  # (batch, 1, seq_len, head_dim)
         q_rot = q * cos + _rotate_half(q) * sin
         k_rot = k * cos + _rotate_half(k) * sin
         return q_rot, k_rot
@@ -115,9 +127,18 @@ class AlibiBias(nn.Module):
         `[h, i, j] = (k_positions[j] - q_positions[i]) · slope[h]` (more
         negative the further a key is *before* the query); with
         `q_positions == k_positions == arange(seq_len)` this reduces exactly
-        to the old square `[h, i, j] = (j - i) · slope[h]`."""
+        to the old square `[h, i, j] = (j - i) · slope[h]`.
+
+        With *2-D* positions (`q_positions` `(batch, Sq)`, `k_positions`
+        `(batch, Sk)`; inference spec task 6) the result is
+        `(batch, n_heads, Sq, Sk)`: each row's bias uses that row's own
+        positions, so a left-padded row sees the same distances as it would
+        unpadded."""
         q = q_positions.to(device=self.slopes.device, dtype=torch.float32)
         k = k_positions.to(device=self.slopes.device, dtype=torch.float32)
+        if q.ndim == 2:
+            distance = k[:, None, :] - q[:, :, None]  # (batch, Sq, Sk)
+            return distance[:, None, :, :] * self.slopes[None, :, None, None]
         distance = k[None, :] - q[:, None]  # [i, j] = k_pos_j - q_pos_i
         return distance[None, :, :] * self.slopes[:, None, None]
 

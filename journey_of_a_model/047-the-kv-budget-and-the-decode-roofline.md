@@ -119,7 +119,7 @@ SMOKE_TEST + MLA: real total 275,328
   fixed estimate_params                    = 275,328
 ```
 
-The MLA branch omitted `w_q` ([`attention.py:295`](../qwenmoe/model/attention.py#L295)). The one-term fix is in
+The MLA branch omitted `w_q` ([`attention.py:355`](../qwenmoe/model/attention.py#L355)). The one-term fix is in
 [`scripts/check_capacity.py`](../scripts/check_capacity.py), with a test comparing the formula with a real model
 across six variants (GQA, untied, GELU, QK-norm, MLA, MLA untied). This changes `check_capacity.py`'s output for MLA
 configs only (it under-estimated their memory). No earlier journal or math doc quotes an MLA *parameter count* from

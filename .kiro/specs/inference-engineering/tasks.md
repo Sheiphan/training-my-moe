@@ -103,7 +103,8 @@
 
 ## Phase 2 - The engine (syllabus weeks 6-8)
 
-- [ ] 6. Per-row positions and padding masks in the model
+- [x] 6. Per-row positions and padding masks in the model
+  - **Status: done (journal 050). `token_mask` is deferred to task 7, where `MoELayer` first honors it.**
   - **Start by reading `qwenmoe/model/positional.py`** and confirm whether
     `RoPE`, `NoPE` and `ALiBi` accept `(B, S)` positions; extend them if not.
   - `QwenMoEModel.forward` gains optional `positions`, `attn_mask`,

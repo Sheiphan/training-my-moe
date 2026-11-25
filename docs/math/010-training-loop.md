@@ -877,7 +877,7 @@ length-4 RMSNorm gain; capital $W_q$ etc. are 006's attention weight
 *matrices*. Gradients keep the letter $g$.)
 
 **The forward operations** (from [`rmsnorm.py:14–17`](../../qwenmoe/model/rmsnorm.py#L14)
-and the tied head, [`transformer.py:133`](../../qwenmoe/model/transformer.py#L133)),
+and the tied head, [`transformer.py:158`](../../qwenmoe/model/transformer.py#L158)),
 per position $p$:
 
 1. **variance** $\mathrm{var}_p = \dfrac{1}{d}\sum_{i=1}^{d} u_{p,i}^2$ —
@@ -1799,7 +1799,7 @@ the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

@@ -344,10 +344,10 @@ config.
 
 Feed all of $x_0, x_1, x_2$ through `Attention.forward` with a **freshly
 constructed, empty** `LayerKVCache()`
-([`attention.py:119-181`](../../qwenmoe/model/attention.py#L119)) — this
+([`attention.py:147-241`](../../qwenmoe/model/attention.py#L147)) — this
 is exactly [004's Steps 1–12](004-attention-gqa.md), now with
 `positional_scheme="rope"` throughout, plus the two new lines at
-[`attention.py:162-164`](../../qwenmoe/model/attention.py#L162):
+[`attention.py:210-212`](../../qwenmoe/model/attention.py#L210):
 
 ```python
 if kv_cache is not None:            # kv_cache = LayerKVCache(), empty
@@ -356,7 +356,7 @@ kv_len = k.shape[-2]                # 3
 ```
 
 **Why the branch at L168 still takes the fast path even though a cache is
-active.** [`attention.py:168`](../../qwenmoe/model/attention.py#L168):
+active.** [`attention.py:221`](../../qwenmoe/model/attention.py#L221):
 
 ```python
 if bias is None and document_mask is None and kv_len == seq_len:
@@ -364,7 +364,7 @@ if bias is None and document_mask is None and kv_len == seq_len:
 ```
 
 With `rope`, `bias` is `None` ([004 §Step 4·RoPE](004-attention-gqa.md),
-[positional.py:52-53](../../qwenmoe/model/positional.py#L52)); with an
+[positional.py:64-65](../../qwenmoe/model/positional.py#L64)); with an
 *empty*-cache prefill, `kv_len == seq_len` ($3 == 3$). Both conditions
 hold, so `forward` takes the `is_causal=True` branch — **the same one it
 would take with no cache passed at all.** Passing a cache does not, by
@@ -419,7 +419,7 @@ flowchart TB
 
 ### 4.1 Project token 3
 
-[`attention.py:152-154`](../../qwenmoe/model/attention.py#L152), same
+[`attention.py:200-202`](../../qwenmoe/model/attention.py#L200), same
 three `nn.Linear` calls as every other token — $y_j = x \cdot (\text{row }
 j \text{ of } W)$, [004 §1.5](004-attention-gqa.md):
 
@@ -446,7 +446,7 @@ head), $v_3 = [1,2]$. → `q_3 (1,2,1,2)`, `k_3 (1,1,1,2)`, `v_3 (1,1,1,2)`.
 
 ### 4.2 Rotate at the *true* position — why `position_offset` exists
 
-[`attention.py:160`](../../qwenmoe/model/attention.py#L160):
+[`attention.py:208`](../../qwenmoe/model/attention.py#L208):
 `q, k = self.positional.apply_to_qk(q, k, positions)`. RoPE's rotation
 angle is proportional to a token's **absolute** position
 ([004 §Step 4·RoPE](004-attention-gqa.md) derives the rotation and the
@@ -461,7 +461,7 @@ $$\text{rot}([a,b],\phi) = [\,a\cos\phi - b\sin\phi,\ \ b\cos\phi + a\sin\phi\,]
 Token 3's absolute position is $3$, **not** $0$ (its index within this
 single-token call) — this is the entire reason `position_offset` exists:
 `positions = torch.arange(position_offset, position_offset + seq_len)`
-([`transformer.py:114-116`](../../qwenmoe/model/transformer.py#L114))
+([`transformer.py:128-130`](../../qwenmoe/model/transformer.py#L128))
 must hand `Attention.forward` $[3]$, not $[0]$, or the rotation below
 would be wrong and — critically — would **disagree** with the angle the
 prefill call already baked into $k_0, k_1, k_2$ sitting in the cache.
@@ -495,7 +495,7 @@ redoing the full 004 proof.
 
 ### 4.3 `kv_cache.append` — the buffer grows to length 4
 
-[`attention.py:163`](../../qwenmoe/model/attention.py#L163),
+[`attention.py:211`](../../qwenmoe/model/attention.py#L211),
 [`kv_cache.py:44-52`](../../qwenmoe/model/kv_cache.py#L44) (§2.1): this
 time `self.k` is **not** `None` (it holds the 3 prefill rows), so
 `torch.cat([self.k, k_3], dim=-2)` runs for real:
@@ -512,14 +512,14 @@ formula at length $4$: $2 \cdot 1 \cdot 1 \cdot 4 \cdot 2 \cdot 4 = 64$).
 appended, unrotated).
 
 **Shape ledger:** `k (1,1,3,2)` → `(1,1,4,2)`; `v` likewise;
-`kv_len = k.shape[-2] = 4` ([`attention.py:164`](../../qwenmoe/model/attention.py#L164)).
+`kv_len = k.shape[-2] = 4` ([`attention.py:212`](../../qwenmoe/model/attention.py#L212)).
 
 ### 4.4 The mask — derived for the non-square case
 
 $\texttt{seq\_len} = 1 \ne \texttt{kv\_len} = 4$, so
-[`attention.py:168`](../../qwenmoe/model/attention.py#L168)'s fast-path
+[`attention.py:221`](../../qwenmoe/model/attention.py#L221)'s fast-path
 condition fails and the *else* branch builds an explicit mask
-([`attention.py:171`](../../qwenmoe/model/attention.py#L171)):
+([`attention.py:231`](../../qwenmoe/model/attention.py#L231)):
 
 ```python
 attn_mask = _causal_position_mask(positions, kv_len, x.device, q.dtype)
@@ -559,7 +559,7 @@ regardless of what the mask values turn out to be.
 
 ### 4.5 Scores, softmax, weighted sum — digit by digit (head 0)
 
-[`attention.py:176-178`](../../qwenmoe/model/attention.py#L176):
+[`attention.py:238-237`](../../qwenmoe/model/attention.py#L238):
 `F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask,
 enable_gqa=True)`. The fused kernel computes exactly
 $\operatorname{softmax}(qk^\top/\sqrt{d_k} + \text{mask})\,v$ — derived in
@@ -638,7 +638,7 @@ $$\text{out}_3^{(1)} = [\,1.154388,\ \ 1.789134\,]$$
 
 ### 4.6 Concatenate heads, apply $W_O$
 
-[`attention.py:180-181`](../../qwenmoe/model/attention.py#L180),
+[`attention.py:240-241`](../../qwenmoe/model/attention.py#L240),
 mechanics identical to [004 §Step 12](004-attention-gqa.md): concatenate
 $\text{out}_3^{(0)} \| \text{out}_3^{(1)} = [1.368870,\ 1.457613,\
 1.154388,\ 1.789134]$, then dot with each row of $W_O$
@@ -679,16 +679,16 @@ Part 7 shows this holds at the whole-model level too.
 
 ### 4.8 Aside: NoPE and ALiBi need less, or different, cache bookkeeping
 
-- **NoPE** ([positional.py:67-84](../../qwenmoe/model/positional.py#L67)):
+- **NoPE** ([positional.py:79-96](../../qwenmoe/model/positional.py#L79)):
   `apply_to_qk` is the identity, so the cached $k$ never needed rotating in
   the first place — an incremental step is even simpler (project, append,
   mask, done), and `bias` stays `None` so §4.4's mask is the *only* reason
   the fast path is skipped.
-- **ALiBi** ([positional.py:87-129](../../qwenmoe/model/positional.py#L87),
+- **ALiBi** ([positional.py:99-150](../../qwenmoe/model/positional.py#L99),
   [004 §Step 8](004-attention-gqa.md), [021 §Part 6](021-fused-attention-sdpa.md)):
   needs the bias for the same non-square case, via
   `attention_bias_positions(q_positions, k_positions)`
-  ([positional.py:107-122](../../qwenmoe/model/positional.py#L107)) —
+  ([positional.py:119-143](../../qwenmoe/model/positional.py#L119)) —
   entry $[h,i,j] = (\text{k\_pos}_j - \text{q\_pos}_i)\cdot\text{slope}_h$.
   On our incremental step (`q_positions=[3]`, `k_positions=[0,1,2,3]`,
   $H{=}2$ slopes $0.0625$, $0.00390625$ from [004 §Step 8](004-attention-gqa.md)):
@@ -709,7 +709,7 @@ Part 7 shows this holds at the whole-model level too.
 
 ### 5.1 Compress token 3 into the latent — the one thing that gets cached
 
-[`attention.py:319`](../../qwenmoe/model/attention.py#L319):
+[`attention.py:384`](../../qwenmoe/model/attention.py#L384):
 `c_kv_new = self.w_dkv(x)`. With $x_3 = e_0 + e_2$ (§1.2), linearity gives
 column $0$ + column $2$ of $W^{DKV}$:
 
@@ -721,7 +721,7 @@ cache.
 
 ### 5.2 The decoupled-RoPE key slice — the *other* thing that gets cached
 
-[`attention.py:323-324`](../../qwenmoe/model/attention.py#L323):
+[`attention.py:388-389`](../../qwenmoe/model/attention.py#L388):
 `k_rope_new = self.w_kr(x)...`, then rotated. $W^{KR}$'s columns $0,2$ sum
 to $[1,0]+[1,1]=[2,1]$ (pre-rotation, shared across heads — [016 §Step
 5](016-mla-attention.md)). Rotated at position $3$ (§4.2's formula, same
@@ -736,7 +736,7 @@ examples.)
 
 ### 5.3 `LatentKVCache.append` — two different axes, one "length" concept
 
-[`attention.py:331-332`](../../qwenmoe/model/attention.py#L331),
+[`attention.py:396-397`](../../qwenmoe/model/attention.py#L396),
 [`kv_cache.py:71-85`](../../qwenmoe/model/kv_cache.py#L71) (§2.2):
 
 $$
@@ -760,7 +760,7 @@ tiny shapes, not a general fact).
 
 ### 5.4 Reconstructing what was *not* cached, fresh, every step
 
-[`attention.py:337-342`](../../qwenmoe/model/attention.py#L337) — exactly
+[`attention.py:402-407`](../../qwenmoe/model/attention.py#L402) — exactly
 [016 §Steps 2–4, 8](016-mla-attention.md)'s recipe, now run on the *whole*
 length-4 `c_kv`/`k_rope` (so tokens 0–2's content K/V are also
 **recomputed**, not reused from any earlier step — MLA caches only the
@@ -876,7 +876,7 @@ $(d_c + d_h^R)$.
 
 ### 7.1 `QwenMoEModel.forward`'s absolute-position arithmetic
 
-[`transformer.py:113-127`](../../qwenmoe/model/transformer.py#L113):
+[`transformer.py:126-152`](../../qwenmoe/model/transformer.py#L126):
 
 ```python
 seq_len = input_ids.shape[1]
@@ -1033,7 +1033,7 @@ trade is far less visible; Part 8.2's model does not isolate it.
 
 - **Why does an incremental step take a *different* (slower) SDPA branch
   than the prefill, even under RoPE where `bias` is always `None`?**
-  Because [`attention.py:168`](../../qwenmoe/model/attention.py#L168)'s
+  Because [`attention.py:221`](../../qwenmoe/model/attention.py#L221)'s
   fast path additionally requires `kv_len == seq_len` — true for a prefill
   (whole prompt in, whole prompt of keys out) but false for every
   incremental step (`1 != kv_len`) by construction. It is the
@@ -1144,7 +1144,7 @@ running example (or add a token 4), rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

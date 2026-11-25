@@ -15,7 +15,7 @@ opposite trade-off: **maximum detail, minimum summarising**. We
 
 1. fix one tiny, fully-written-out input and one tiny set of weights,
 2. push them through **every single line** of `Attention.forward_with_trace`
-   (the explicit-math path in [`attention.py`](../../qwenmoe/model/attention.py#L183)),
+   (the explicit-math path in [`attention.py`](../../qwenmoe/model/attention.py#L243)),
 3. and for every operation — a matrix multiply, a reshape, a softmax —
    first derive *why* it has the form it does, then **do the arithmetic on
    paper**, digit by digit, and check it against the real module.
@@ -150,7 +150,7 @@ The token at **position $i$** may attend to positions $0 \dots i$ only.
 A real model *learns* these by gradient descent; for a hand derivation we
 pick fixed, simple values. Four weight matrices, matching the four
 `nn.Linear` layers in
-[`Attention.__init__`](../../qwenmoe/model/attention.py#L101):
+[`Attention.__init__`](../../qwenmoe/model/attention.py#L129):
 
 $$
 W_Q = \begin{bmatrix} 1&1&0&0 \\ 0&1&1&0 \\ 0&0&1&1 \\ 1&0&0&1 \end{bmatrix}\!,\quad
@@ -188,12 +188,12 @@ the same way: $Y = X W^{\top}$.
 ## Part 2 — The forward pass, one operation at a time
 
 The path a real training or inference call takes is
-`Attention.forward` ([`attention.py:119`](../../qwenmoe/model/attention.py#L119)),
+`Attention.forward` ([`attention.py:147`](../../qwenmoe/model/attention.py#L147)),
 which calls the single fused kernel `F.scaled_dot_product_attention`. That
 kernel computes *exactly* the maths below but fuses it into one GPU
 operation, so no intermediate is materialised. To see the intermediates we
 follow the numerically-equivalent explicit path,
-`Attention.forward_with_trace` ([`attention.py:183`](../../qwenmoe/model/attention.py#L183));
+`Attention.forward_with_trace` ([`attention.py:243`](../../qwenmoe/model/attention.py#L243));
 Section 13 shows the two agree to $2.4\times10^{-7}$ on this example.
 
 ```mermaid
@@ -217,7 +217,7 @@ flowchart TB
 
 ### Step 1 — Project `x` into queries, keys, values
 
-Code ([`attention.py:198-200`](../../qwenmoe/model/attention.py#L198)):
+Code ([`attention.py:258-260`](../../qwenmoe/model/attention.py#L258)):
 
 ```python
 q = self.w_q(x)...      # x @ W_Q.T
@@ -310,7 +310,7 @@ $$v = \begin{bmatrix} 1&1 \\ 2&1 \\ 2&0 \end{bmatrix}\quad\text{shape }(1, 3, 2)
 
 ### Step 2 — Split the projections into heads
 
-Code ([`attention.py:198`](../../qwenmoe/model/attention.py#L198)):
+Code ([`attention.py:258`](../../qwenmoe/model/attention.py#L258)):
 `.view(batch, seq_len, n_heads, head_dim).transpose(1, 2)`.
 
 **Why heads?** One dot-product similarity can only score tokens on *one*
@@ -369,11 +369,11 @@ $$
 
 ### Step 3 — (Optional) QK-norm
 
-Code ([`attention.py:156-158`](../../qwenmoe/model/attention.py#L156)):
+Code ([`attention.py:204-206`](../../qwenmoe/model/attention.py#L204)):
 `if self.qk_norm: q = self.q_norm(q); k = self.k_norm(k)`.
 
 Our config has `qk_norm=False`, and the submodules are then *not even
-constructed* ([`attention.py:114-117`](../../qwenmoe/model/attention.py#L114)),
+constructed* ([`attention.py:142-145`](../../qwenmoe/model/attention.py#L142)),
 so this step is a literal no-op and the spine skips it. For completeness,
 had it been on, each head vector would be replaced by its RMSNorm
 (Zhang & Sennrich 2019):
@@ -399,7 +399,7 @@ learned scalar; Llama/Qwen and this repo use the RMSNorm variant).
 
 ### Step 4 — Positional transform
 
-Code ([`attention.py:160`](../../qwenmoe/model/attention.py#L160)):
+Code ([`attention.py:208`](../../qwenmoe/model/attention.py#L208)):
 `q, k = self.positional.apply_to_qk(q, k, positions)` with
 `positions = [0, 1, 2]`.
 
@@ -412,7 +412,7 @@ which of three answers is used.
 #### 4·NoPE — the spine
 
 `NoPositional.apply_to_qk` returns `q, k` **unchanged**
-([`positional.py:70-73`](../../qwenmoe/model/positional.py#L70)). Position
+([`positional.py:82-85`](../../qwenmoe/model/positional.py#L82)). Position
 information then enters *only* through the causal mask of Step 9 (a
 causally-masked model can still infer position from "how many tokens can I
 see"; Kazemnejad et al. 2023). Our main trace uses this so the arithmetic
@@ -443,7 +443,7 @@ So the rotation angle for a token at position $m$ is $m \cdot 1 = m$
 
 **The rotation.** `apply_to_qk` computes
 `q_rot = q * cos + rotate_half(q) * sin`
-([`positional.py:48`](../../qwenmoe/model/positional.py#L48)), where
+([`positional.py:60`](../../qwenmoe/model/positional.py#L60)), where
 `rotate_half([a, b]) = [-b, a]`. Plug in: for a length-2 vector
 $z = [a, b]$ at angle $\phi$,
 
@@ -501,14 +501,14 @@ the verify script prints the full `rope` output.
 #### 4·ALiBi (`positional_scheme="alibi"`)
 
 `AlibiBias.apply_to_qk` also returns `q, k` **unchanged**
-([`positional.py:96-99`](../../qwenmoe/model/positional.py#L96)); ALiBi
+([`positional.py:108-111`](../../qwenmoe/model/positional.py#L108)); ALiBi
 instead adds a bias to the *scores*, handled in Step 8.
 
 ---
 
 ### Step 5 — GQA: replicate K and V up to `n_heads`
 
-Code ([`attention.py:215-217`](../../qwenmoe/model/attention.py#L215)):
+Code ([`attention.py:275-277`](../../qwenmoe/model/attention.py#L275)):
 
 ```python
 if self.n_rep > 1:
@@ -551,7 +551,7 @@ $$
 
 > **The fused path skips this copy.** `F.scaled_dot_product_attention(...,
 > enable_gqa=True)` broadcasts each KV head across its query group
-> internally ([`attention.py:169`](../../qwenmoe/model/attention.py#L169)),
+> internally ([`attention.py:222`](../../qwenmoe/model/attention.py#L222)),
 > so no `[A, A]` tensor is ever built. Same maths, less memory. The
 > explicit `repeat_interleave` here exists only so the trace tensors are
 > inspectable.
@@ -560,7 +560,7 @@ $$
 
 ### Step 6 — Raw attention scores $QK^{\top}$
 
-Code ([`attention.py:219`](../../qwenmoe/model/attention.py#L219)):
+Code ([`attention.py:279`](../../qwenmoe/model/attention.py#L279)):
 `scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)`. This step
 is just the matrix multiply; the $\div\sqrt{d_k}$ is Step 7.
 
@@ -607,7 +607,7 @@ $$\text{scores}^{(1)}_{\text{raw}} = \begin{bmatrix} 2&3&2 \\ 2&3&2 \\ 0&3&1 \en
 
 ### Step 7 — Scale by $1/\sqrt{d_k}$
 
-Same code line ([`attention.py:219`](../../qwenmoe/model/attention.py#L219)):
+Same code line ([`attention.py:279`](../../qwenmoe/model/attention.py#L279)):
 divide every score by $\sqrt{d_k} = \sqrt{2} \approx 1.414214$.
 
 #### Why divide, and why by $\sqrt{d_k}$ specifically — full derivation
@@ -700,7 +700,7 @@ $$
 
 ### Step 8 — Add the positional score bias (ALiBi only)
 
-Code ([`attention.py:221-223`](../../qwenmoe/model/attention.py#L221)):
+Code ([`attention.py:281-283`](../../qwenmoe/model/attention.py#L281)):
 
 ```python
 bias = self.positional.attention_bias(seq_len)
@@ -709,19 +709,19 @@ if bias is not None:
 ```
 
 For **NoPE and RoPE**, `attention_bias` returns `None`
-([`positional.py:52-53`](../../qwenmoe/model/positional.py#L52)) — nothing
+([`positional.py:64-65`](../../qwenmoe/model/positional.py#L64)) — nothing
 is added, and the spine skips this step. Only **ALiBi** (Press et al. 2021)
 uses it.
 
 **ALiBi's bias** at query $i$, key $j$ for head $h$ is
 $b_{h}(i, j) = (j - i)\cdot m_h$ where $m_h > 0$ is a fixed per-head slope
-([`positional.py:107-122`](../../qwenmoe/model/positional.py#L107)). For a
+([`positional.py:119-143`](../../qwenmoe/model/positional.py#L119)). For a
 past key ($j < i$) the bias is negative and grows more negative the
 further back $j$ is — "recent tokens matter more." No learned parameters,
 so it extrapolates to unseen lengths.
 
 **Slopes** for $H = 2$ heads
-([`positional.py:134-136`](../../qwenmoe/model/positional.py#L134)):
+([`positional.py:155-157`](../../qwenmoe/model/positional.py#L155)):
 $\text{start} = 2^{-8/H} = 2^{-4} = 0.0625$, then
 $m_h = \text{start}^{\,h}$ for $h = 1, \dots, H$:
 
@@ -768,7 +768,7 @@ schedule and a monotonicity check are in
 
 ### Step 9 — The causal mask
 
-Code ([`attention.py:226-229`](../../qwenmoe/model/attention.py#L226)):
+Code ([`attention.py:286-289`](../../qwenmoe/model/attention.py#L286)):
 
 ```python
 causal_mask = torch.triu(
@@ -822,7 +822,7 @@ $$
 
 ### Step 10 — Softmax
 
-Code ([`attention.py:231`](../../qwenmoe/model/attention.py#L231)):
+Code ([`attention.py:291`](../../qwenmoe/model/attention.py#L291)):
 `probs = F.softmax(scores, dim=-1)` — applied **independently to each row**
 (`dim=-1` is the key axis).
 
@@ -927,7 +927,7 @@ $$
 
 ### Step 11 — Weighted sum with the values
 
-Code ([`attention.py:233`](../../qwenmoe/model/attention.py#L233)):
+Code ([`attention.py:293`](../../qwenmoe/model/attention.py#L293)):
 `out = probs @ v` — for each head, $\text{out}^{(h)} = \text{probs}^{(h)}\,v^{(h)}$,
 shape $(S \times S)(S \times d_k) = (S \times d_k) = (3 \times 2)$.
 
@@ -1000,7 +1000,7 @@ vector.
 
 ### Step 12 — Concatenate the heads and project out
 
-Code ([`attention.py:235-236`](../../qwenmoe/model/attention.py#L235)):
+Code ([`attention.py:295-296`](../../qwenmoe/model/attention.py#L295)):
 
 ```python
 out = out.transpose(1, 2).contiguous().view(batch, seq_len, self.n_heads * self.head_dim)
@@ -1200,7 +1200,7 @@ multi-head.
   The trace dict stores the pre-positional $q$/$k$ (for the visualiser to
   animate the rotation step), while `attn_scores_pre_mask` reflects the
   post-rotation vectors actually dotted together
-  ([`attention.py:210-219`](../../qwenmoe/model/attention.py#L210)). Our
+  ([`attention.py:270-279`](../../qwenmoe/model/attention.py#L270)). Our
   verify script prints both.
 
 - **What if `n_kv_heads` doesn't divide `n_heads`?**
@@ -1326,7 +1326,7 @@ the running example, rerun it.*
 | component | math doc (section) | journal | code |
 |---|---|---|---|
 | Positional: NoPE / RoPE / ALiBi | [004 · Step 4 — Positional transform](004-attention-gqa.md#step-4--positional-transform) | [journal 004](../../journey_of_a_model/004-attention-gqa.md) | [`qwenmoe/model/positional.py:23`](../../qwenmoe/model/positional.py#L23) |
-| Attention: GQA, causal softmax | [004 · Part 2 — The forward pass, one operation at a time](004-attention-gqa.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 004](../../journey_of_a_model/004-attention-gqa.md) | [`qwenmoe/model/attention.py:85`](../../qwenmoe/model/attention.py#L85) |
+| Attention: GQA, causal softmax | [004 · Part 2 — The forward pass, one operation at a time](004-attention-gqa.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 004](../../journey_of_a_model/004-attention-gqa.md) | [`qwenmoe/model/attention.py:113`](../../qwenmoe/model/attention.py#L113) |
 
 **Verified by:** [`verify_004_attention_gqa.py`](verify_004_attention_gqa.py) (`uv run python docs/math/verify_004_attention_gqa.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -1334,7 +1334,7 @@ the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

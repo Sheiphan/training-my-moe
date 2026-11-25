@@ -80,6 +80,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "BUDGET": ("KV budget + decode roofline: bytes, FLOPs, floor", 47, "infer", None),
     "BENCH": ("Benchmark harness: percentiles, open vs closed loop", 48, "infer", None),
     "PROF": ("Decode profile: 60 host syncs per step", 49, "infer", None),
+    "PADMASK": ("Per-row positions + padding mask", 50, "infer", None),
 }
 
 GROUPS = [
@@ -129,6 +130,7 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("BUDGET", "KVC", "sizes its bytes", DOT, None), ("GEN", "BENCH", "timed by", DOT, None),
     ("BUDGET", "BENCH", "floor to compare", DOT, None), ("BENCH", "PROF", "gap to explain", DOT, None),
     ("PROF", "BATCH", "its syncs + re-stacking", DOT, None),
+    ("PADMASK", "ATTN", "hides padding", DOT, None), ("PADMASK", "POS", "per-row positions", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -241,6 +243,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     49: ("Where the decode step goes", "host-device syncs counted per operator, the cost of one sync, re-stacking traffic, what hooks and the profiler can and cannot resolve, and an estimated step budget",
          "scripts/profile_decode.py, qwenmoe/model/moe.py",
          "**Reuses the real `SCALE_300M` config** (as 044 and 047); measured profile figures enter as labelled inputs."),
+    50: ("Ragged batches: positions and masks", "left-padded layout of three prompts, why RoPE/ALiBi ignore a constant shift, the padding mask of one row, and where per-row positions are actually needed",
+         "qwenmoe/model/attention.py, positional.py, transformer.py",
+         "Hand-worked three-prompt layout; the real seeded tiny model compared with each row run alone. Journal 051 (task 7, MoE padding) will extend it."),
 }
 
 
@@ -297,6 +302,7 @@ REFS: dict[str, tuple[str, str]] = {
     "BUDGET": ("qwenmoe/infer/budget.py", r"^def decode_step\("),
     "BENCH": ("qwenmoe/infer/bench.py", r"^def percentile\("),
     "PROF": ("scripts/profile_decode.py", r"^def decode_steps"),
+    "PADMASK": ("qwenmoe/model/attention.py", r"^def build_padding_mask"),
 }
 ROOT = HERE.parent.parent
 
@@ -384,6 +390,7 @@ STEPS: dict[str, str] = {
     "BUDGET": r"^## Part 4 — One decode step, and the roofline",
     "BENCH": r"^## Part 2 — Percentiles",
     "PROF": r"^## Part 1 — A host-device sync",
+    "PADMASK": r"^## Part 3 — The mask of one padded row",
 }
 
 
@@ -439,7 +446,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-049): budgets, benchmarks, the decode profile", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-050): budgets, benchmarks, the decode profile, ragged batches", "#fecdd3", "#be123c"),
 ]
 
 

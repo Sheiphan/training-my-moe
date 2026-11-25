@@ -159,7 +159,7 @@ there is one, belongs to the MoE gather path (task 17) and has to keep greedy ou
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [048 Percentiles, queues and the baseline](048-percentiles-queues-and-the-baseline.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [048 Percentiles, queues and the baseline](048-percentiles-queues-and-the-baseline.md) · next: [050 Ragged batches: positions and masks](050-ragged-batches-positions-and-masks.md) →
 
 **This doc adds to the architecture:** host-device syncs counted per operator, the cost of one sync, re-stacking traffic, what hooks and the profiler can and cannot resolve, and an estimated step budget. (Code: `scripts/profile_decode.py, qwenmoe/model/moe.py`.)
 
@@ -175,7 +175,7 @@ there is one, belongs to the MoE gather path (task 17) and has to keep greedy ou
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

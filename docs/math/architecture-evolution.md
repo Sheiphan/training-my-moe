@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -60,6 +60,7 @@ flowchart TB
     BUDGET["KV budget + decode roofline: bytes, FLOPs, floor"]
     BENCH["Benchmark harness: percentiles, open vs closed loop"]
     PROF["Decode profile: 60 host syncs per step"]
+    PADMASK["Per-row positions + padding mask"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -133,6 +134,8 @@ flowchart TB
   BUDGET -.->|floor to compare| BENCH
   BENCH -.->|gap to explain| PROF
   PROF -.->|its syncs + re-stacking| BATCH
+  PADMASK -.->|hides padding| ATTN
+  PADMASK -.->|per-row positions| POS
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -144,7 +147,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
   class STREAM,SAMPLER,ROOF hardware
-  class BUDGET,BENCH,PROF inference
+  class BUDGET,BENCH,PROF,PADMASK inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -159,17 +162,17 @@ flowchart TB
 | Embedding | [006 · Step 1 — Embedding lookup](006-full-model-assembly.md#step-1--embedding-lookup) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:54`](../../qwenmoe/model/transformer.py#L54) |
 | final RMSNorm | [006 · Step 16 — final_norm(x)](006-full-model-assembly.md#step-16--final_normx) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:56`](../../qwenmoe/model/transformer.py#L56) |
 | lm_head (tied to embedding) | [006 · Step 17 — lm_head(normed): the tied output head](006-full-model-assembly.md#step-17--lm_headnormed-the-tied-output-head) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:57`](../../qwenmoe/model/transformer.py#L57) |
-| combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:120`](../../qwenmoe/model/transformer.py#L120) |
+| combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:144`](../../qwenmoe/model/transformer.py#L144) |
 | MTP heads: extra-token prediction | [028 · Part 2 — MTP head, depth 1: MTPHead.forward, one ...](028-multi-token-prediction.md#part-2--mtp-head-depth-1-mtpheadforward-one-operation-at-a-time) | [journal 028](../../journey_of_a_model/028-multi-token-prediction.md) | [`qwenmoe/model/mtp.py:28`](../../qwenmoe/model/mtp.py#L28) |
 | attn_norm (RMSNorm) | [006 · Step 4 — Block 0: attn_norm(x) (RMSNorm, pre-norm...](006-full-model-assembly.md#step-4--block-0-attn_normx-rmsnorm-pre-norm-position) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/rmsnorm.py:8`](../../qwenmoe/model/rmsnorm.py#L8) |
 | Positional: NoPE / RoPE / ALiBi | [004 · Step 4 — Positional transform](004-attention-gqa.md#step-4--positional-transform) | [journal 004](../../journey_of_a_model/004-attention-gqa.md) | [`qwenmoe/model/positional.py:23`](../../qwenmoe/model/positional.py#L23) |
-| Attention: GQA, causal softmax | [004 · Part 2 — The forward pass, one operation at a time](004-attention-gqa.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 004](../../journey_of_a_model/004-attention-gqa.md) | [`qwenmoe/model/attention.py:85`](../../qwenmoe/model/attention.py#L85) |
-| MLA: latent-compressed KV (alt. to GQA) | [016 · Step 1 — Compress once: the latent c^{KV}](016-mla-attention.md#step-1--compress-once-the-latent-ckv) | [journal 016](../../journey_of_a_model/016-mla-attention.md) | [`qwenmoe/model/attention.py:251`](../../qwenmoe/model/attention.py#L251) |
-| Fused SDPA path | [021 · Part 2 — The line where the paths part](021-fused-attention-sdpa.md#part-2--the-line-where-the-paths-part) | [journal 021](../../journey_of_a_model/021-fused-attention-sdpa.md) | [`qwenmoe/model/attention.py:169`](../../qwenmoe/model/attention.py#L169) |
-| QK-norm: RMSNorm on q, k | [022 · Part 3 — Why bound the logit: Cauchy–Schwarz, on ...](022-qk-norm.md#part-3--why-bound-the-logit-cauchyschwarz-on-this-examples-numbers) | [journal 022](../../journey_of_a_model/022-qk-norm.md) | [`qwenmoe/model/attention.py:116`](../../qwenmoe/model/attention.py#L116) |
+| Attention: GQA, causal softmax | [004 · Part 2 — The forward pass, one operation at a time](004-attention-gqa.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 004](../../journey_of_a_model/004-attention-gqa.md) | [`qwenmoe/model/attention.py:113`](../../qwenmoe/model/attention.py#L113) |
+| MLA: latent-compressed KV (alt. to GQA) | [016 · Step 1 — Compress once: the latent c^{KV}](016-mla-attention.md#step-1--compress-once-the-latent-ckv) | [journal 016](../../journey_of_a_model/016-mla-attention.md) | [`qwenmoe/model/attention.py:311`](../../qwenmoe/model/attention.py#L311) |
+| Fused SDPA path | [021 · Part 2 — The line where the paths part](021-fused-attention-sdpa.md#part-2--the-line-where-the-paths-part) | [journal 021](../../journey_of_a_model/021-fused-attention-sdpa.md) | [`qwenmoe/model/attention.py:222`](../../qwenmoe/model/attention.py#L222) |
+| QK-norm: RMSNorm on q, k | [022 · Part 3 — Why bound the logit: Cauchy–Schwarz, on ...](022-qk-norm.md#part-3--why-bound-the-logit-cauchyschwarz-on-this-examples-numbers) | [journal 022](../../journey_of_a_model/022-qk-norm.md) | [`qwenmoe/model/attention.py:144`](../../qwenmoe/model/attention.py#L144) |
 | Document-boundary mask | [031 · Part 2 — build_document_mask, line by line](031-document-boundaries.md#part-2--build_document_mask-line-by-line) | [journal 031](../../journey_of_a_model/031-document-boundaries.md) | [`qwenmoe/model/attention.py:48`](../../qwenmoe/model/attention.py#L48) |
 | KV cache + position offset | [029 · Part 2 — kv_cache.py, walked line by line](029-kv-cache.md#part-2--kv_cachepy-walked-line-by-line) | [journal 029](../../journey_of_a_model/029-kv-cache.md) | [`qwenmoe/model/kv_cache.py:37`](../../qwenmoe/model/kv_cache.py#L37) |
-| residual add: x + attention | [006 · Step 6 — Block 0: residual add around attention](006-full-model-assembly.md#step-6--block-0-residual-add-around-attention) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:34`](../../qwenmoe/model/block.py#L34) |
+| residual add: x + attention | [006 · Step 6 — Block 0: residual add around attention](006-full-model-assembly.md#step-6--block-0-residual-add-around-attention) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:35`](../../qwenmoe/model/block.py#L35) |
 | moe_norm (RMSNorm) | [006 · Step 7 — Block 0: moe_norm(x) (RMSNorm again, bef...](006-full-model-assembly.md#step-7--block-0-moe_normx-rmsnorm-again-before-the-moe) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:28`](../../qwenmoe/model/block.py#L28) |
 | Router: softmax, top-k | [005 · Step 2 — Router logits](005-moe-layer.md#step-2--router-logits) | [journal 005](../../journey_of_a_model/005-moe-layer.md) | [`qwenmoe/model/moe.py:72`](../../qwenmoe/model/moe.py#L72) |
 | Routed SwiGLU experts | [005 · 6c. What one SwiGLU expert computes — deriving th...](005-moe-layer.md#6c-what-one-swiglu-expert-computes--deriving-the-formula) | [journal 005](../../journey_of_a_model/005-moe-layer.md) | [`qwenmoe/model/moe.py:18`](../../qwenmoe/model/moe.py#L18) |
@@ -178,7 +181,7 @@ flowchart TB
 | Sigmoid scoring + router z-loss | [025 · Part 2 — score_and_select's sigmoid branch, deriv...](025-moe-routing-sigmoid-and-router-z-loss.md#part-2--score_and_selects-sigmoid-branch-derived-and-computed) | [journal 025](../../journey_of_a_model/025-moe-routing-sigmoid-and-router-z-loss.md) | [`qwenmoe/model/moe.py:113`](../../qwenmoe/model/moe.py#L113) |
 | Per-sequence balance loss | [026 · Part 2 — The forward pass, one operation at a time](026-per-sequence-balance-loss.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 026](../../journey_of_a_model/026-per-sequence-balance-loss.md) | [`qwenmoe/model/moe.py:241`](../../qwenmoe/model/moe.py#L241) |
 | Batched expert dispatch | [027 · Part 2 — dispatch_batched, one operation at a time](027-batched-expert-computation.md#part-2--dispatch_batched-one-operation-at-a-time) | [journal 027](../../journey_of_a_model/027-batched-expert-computation.md) | [`qwenmoe/model/moe.py:322`](../../qwenmoe/model/moe.py#L322) |
-| residual add: x + MoE | [006 · Step 9 — Block 0: residual add around the MoE](006-full-model-assembly.md#step-9--block-0-residual-add-around-the-moe) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:38`](../../qwenmoe/model/block.py#L38) |
+| residual add: x + MoE | [006 · Step 9 — Block 0: residual add around the MoE](006-full-model-assembly.md#step-9--block-0-residual-add-around-the-moe) | [journal 006](../../journey_of_a_model/006-full-model-assembly.md) | [`qwenmoe/model/block.py:40`](../../qwenmoe/model/block.py#L40) |
 | Cross-entropy next-token loss | [010 · 4.3 F.cross_entropy — derived from scratch](010-training-loop.md#43-fcross_entropy--derived-from-scratch) | [journal 010](../../journey_of_a_model/010-training-loop.md) | [`qwenmoe/train/trainer.py:273`](../../qwenmoe/train/trainer.py#L273) |
 | AdamW + backward + step | [010 · Part 6 — AdamW: the update, derived from zero](010-training-loop.md#part-6--adamw-the-update-derived-from-zero) | [journal 010](../../journey_of_a_model/010-training-loop.md) | [`qwenmoe/train/optim.py:291`](../../qwenmoe/train/optim.py#L291) |
 | param groups, tuned AdamW, grad clipping | [018 · Part 2 — split_param_groups: the decay/no-decay s...](018-optimizer-hardening.md#part-2--split_param_groups-the-decayno-decay-split-line-by-line) | [journal 018](../../journey_of_a_model/018-optimizer-hardening.md) | [`qwenmoe/train/optim.py:43`](../../qwenmoe/train/optim.py#L43) |
@@ -203,6 +206,7 @@ flowchart TB
 | KV budget + decode roofline: bytes, FLOPs, floor | [047 · Part 4 — One decode step, and the roofline](047-kv-budget-and-the-roofline.md#part-4--one-decode-step-and-the-roofline) | [journal 047](../../journey_of_a_model/047-the-kv-budget-and-the-decode-roofline.md) | [`qwenmoe/infer/budget.py:254`](../../qwenmoe/infer/budget.py#L254) |
 | Benchmark harness: percentiles, open vs closed loop | [048 · Part 2 — Percentiles (HAND)](048-percentiles-queues-and-the-baseline.md#part-2--percentiles-hand) | [journal 048](../../journey_of_a_model/048-the-benchmark-harness-and-the-baseline.md) | [`qwenmoe/infer/bench.py:197`](../../qwenmoe/infer/bench.py#L197) |
 | Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../journey_of_a_model/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:90`](../../scripts/profile_decode.py#L90) |
+| Per-row positions + padding mask | [050 · Part 3 — The mask of one padded row (HAND)](050-ragged-batches-positions-and-masks.md#part-3--the-mask-of-one-padded-row-hand) | [journal 050](../../journey_of_a_model/050-per-row-positions-and-padding-masks.md) | [`qwenmoe/model/attention.py:86`](../../qwenmoe/model/attention.py#L86) |
 
 ## Timeline
 

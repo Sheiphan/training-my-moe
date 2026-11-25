@@ -393,7 +393,7 @@ Reading this top to bottom as a **dtype ledger** (the same discipline as
    of what fed it.
 4. **`attn`** (the whole `Attention.forward` return) — bf16, since it
    ends in `w_o`.
-5. **`x = x + attn_out`** (the residual add, [`block.py:34`](../../qwenmoe/model/block.py#L34))
+5. **`x = x + attn_out`** (the residual add, [`block.py:35`](../../qwenmoe/model/block.py#L35))
    — this is `fp32 + bf16`. Elementwise `add` is not on autocast's list
    either, so it follows PyTorch's **ordinary type promotion**: when two
    operands differ in dtype, the result takes the *wider* one. Measured
@@ -1136,7 +1136,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

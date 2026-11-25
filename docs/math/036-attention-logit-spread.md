@@ -40,7 +40,7 @@ We
    measuring at all (§0),
 2. fix one tiny input and reuse doc 022's exact weights unchanged (§1),
 3. walk `Attention.forward_with_trace`
-   ([`attention.py:183`](../../qwenmoe/model/attention.py#L183)) only as
+   ([`attention.py:243`](../../qwenmoe/model/attention.py#L243)) only as
    far as `attn_scores_pre_mask` — the tensor the metric consumes — then
    derive and compute, digit by digit, the three *new* operations journal
    036 performs on it: `attn_logit_std`, `attn_logit_absmax`, and
@@ -216,16 +216,16 @@ These seven steps are [`022-qk-norm.md`](022-qk-norm.md) §Part 2 Steps
 1–7 verbatim (project into $q,k,v$ → split into heads → QK-norm (if on) →
 positional transform (`nope`: no-op) → GQA replicate $k,v$ → raw scores
 $q'{k'}^{\top}$ → scale by $1/\sqrt{d_k}$), executed at
-[`attention.py:198-224`](../../qwenmoe/model/attention.py#L198). We do
+[`attention.py:258-284`](../../qwenmoe/model/attention.py#L258). We do
 not re-derive them; we need only their **output**, captured by the code
 as `trace["attn_scores_pre_mask"]` at
-[`attention.py:224`](../../qwenmoe/model/attention.py#L224) — *before*
+[`attention.py:284`](../../qwenmoe/model/attention.py#L284) — *before*
 the causal mask (line 229) and *before* softmax (line 231), so a value at
 position $(i,j)$ with $j>i$ ("attending to the future") is included in
 this measurement even though the model itself will mask it to $-\infty$
 downstream. (There is no ALiBi bias step in this example — `nope` returns
 `None` from `attention_bias`. When ALiBi *is* active, its additive bias
-is folded in at [`attention.py:222-223`](../../qwenmoe/model/attention.py#L222),
+is folded in at [`attention.py:282-283`](../../qwenmoe/model/attention.py#L282),
 *before* line 224's capture — so for an ALiBi model, `attn_logit_std`
 measures the content score *plus* the fixed distance penalty, not the raw
 content score alone. Worth knowing if you ever compare an ALiBi run's
@@ -497,7 +497,7 @@ loading pattern `scripts/export_trace.py::_build_variant_data` uses
 ([`export_trace.py:229-238`](../../scripts/export_trace.py#L229)):
 `load_checkpoint` → `QwenMoEModel(cfg)` → `load_state_dict` → tokenizer
 from `checkpoint["tokenizer_meta"]` → `model.forward_with_trace(ids)`
-([`transformer.py:187`](../../qwenmoe/model/transformer.py#L187), which
+([`transformer.py:212`](../../qwenmoe/model/transformer.py#L212), which
 runs `_layer_stats`'s exact same formula on `bundle.layers[i]
 .attn_scores_pre_mask` for `i` in `0..5`).
 
@@ -701,7 +701,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

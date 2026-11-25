@@ -72,7 +72,7 @@ $$\text{elements}_\text{GQA} = 2 \cdot H_{kv} \cdot d_k, \qquad \text{bytes/toke
 
 where $b$ is bytes per number (4 for fp32). The 2 is "keys and values". For **MLA** (multi-head latent
 attention), a layer stores one shared latent vector of width $c$ plus one shared "decoupled-RoPE" key of width
-$d_k/2$ ([`MLAAttention.kv_cache_elements_per_token`](../../qwenmoe/model/attention.py#L307)):
+$d_k/2$ ([`MLAAttention.kv_cache_elements_per_token`](../../qwenmoe/model/attention.py#L367)):
 
 $$\text{elements}_\text{MLA} = c + d_k/2$$
 
@@ -169,7 +169,7 @@ total = 1008 + 160 = 1168
 
 `MLAAttention.forward` rebuilds per-head keys and values from the cached latent on **every step**:
 `self.w_uk(c_kv)` and `self.w_uv(c_kv)` run over the whole cached length
-([`attention.py:337-338`](../../qwenmoe/model/attention.py#L337)). So those two matrices, $2 c H d_k$
+([`attention.py:402-403`](../../qwenmoe/model/attention.py#L402)). So those two matrices, $2 c H d_k$
 parameters, are applied to $S$ positions, not one. The model removes their one-token share from the matmul term and adds
 $2 S \cdot 2cHd_k$:
 
@@ -453,7 +453,7 @@ SMOKE_TEST + MLA: real total 275,328
   fixed estimate_params                    = 275,328
 ```
 
-The MLA branch omitted `w_q`, the plain query projection ([`attention.py:295`](../../qwenmoe/model/attention.py#L295)),
+The MLA branch omitted `w_q`, the plain query projection ([`attention.py:355`](../../qwenmoe/model/attention.py#L355)),
 $d \cdot H d_k$ parameters per layer: $2 \times 64 \times 64 = 8192$ here. The older MLA test only asserted that the
 function *constructed*, which is why it survived. It is fixed (one term) and now covered by a test comparing
 the formula with a real model for six variants. **This changed a pre-existing tool's output for MLA configs**:
@@ -572,7 +572,7 @@ the hypothetical variant's time floor is equal at $B=1$ and higher at $B=64$. Wh
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

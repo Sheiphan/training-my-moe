@@ -17,7 +17,7 @@ the weighted sum with $V$, and the output projection — each step derived
 and then solved digit by digit.
 
 This document is about the *other* path: `Attention.forward`
-([`attention.py:119`](../../qwenmoe/model/attention.py#L119)), the one
+([`attention.py:147`](../../qwenmoe/model/attention.py#L147)), the one
 every real `Trainer.fit` / `generate()` call takes, which replaces those
 separate steps with **one call** to
 `torch.nn.functional.scaled_dot_product_attention` ("SDPA"). The journal
@@ -73,8 +73,8 @@ $$\text{Attention}(Q, K, V) = \operatorname{softmax}\!\left(\frac{QK^\top}{\sqrt
 
 Everything else — the projections, the head split, the RoPE rotation, the
 output projection — is **byte-for-byte the same code** in both paths
-([`attention.py:150-160`](../../qwenmoe/model/attention.py#L150) vs.
-[`:196-212`](../../qwenmoe/model/attention.py#L196)). The divergence is
+([`attention.py:197-208`](../../qwenmoe/model/attention.py#L197) vs.
+[`:196-212`](../../qwenmoe/model/attention.py#L256)). The divergence is
 entirely inside "compute $\operatorname{softmax}(QK^\top/\sqrt{d_k}+M)V$".
 
 ### 0.3 The data flow of `forward`
@@ -147,7 +147,7 @@ $$
 
 Shapes: `q (1, 2, 3, 2)`, `k (1, 1, 3, 2)`, `v (1, 1, 3, 2)` — two query
 heads, **one** KV head. With `positional_scheme="nope"` the positional
-transform is the identity ([`positional.py:70-73`](../../qwenmoe/model/positional.py#L70)),
+transform is the identity ([`positional.py:82-85`](../../qwenmoe/model/positional.py#L82)),
 so these are also the vectors that reach the dot product.
 
 Doc 004 §Step 6–7 then gives the **scaled** score matrices
@@ -176,7 +176,7 @@ with these.**
 ## Part 2 — The line where the paths part
 
 `forward` after the shared prefix
-([`attention.py:162-181`](../../qwenmoe/model/attention.py#L162)):
+([`attention.py:210-241`](../../qwenmoe/model/attention.py#L210)):
 
 ```python
 if kv_cache is not None:            # L162  — None for every training call
@@ -210,8 +210,8 @@ Line by line on our example:
   once; a KV-cache decode step would have one query at position `N-1` and
   `N` keys at `0…N-1`, and *then* they differ.
 - **L167** — `attention_bias_positions`. For `nope` and `rope` this
-  returns `None` ([`positional.py:55-58`](../../qwenmoe/model/positional.py#L55),
-  [`:78-81`](../../qwenmoe/model/positional.py#L78)). For `alibi` it
+  returns `None` ([`positional.py:67-70`](../../qwenmoe/model/positional.py#L67),
+  [`:78-81`](../../qwenmoe/model/positional.py#L90)). For `alibi` it
   returns a `(n_heads, 3, 3)` tensor of per-head positional biases
   (Part 6).
 - **L168** — the branch. For our `nope` spine: `bias is None` ✓,
@@ -624,12 +624,12 @@ pattern and the ALiBi bias.
 ### 6.2 The fold-in is valid — derived
 
 Explicit path (`forward_with_trace`,
-[`attention.py:219-229`](../../qwenmoe/model/attention.py#L219)):
+[`attention.py:279-289`](../../qwenmoe/model/attention.py#L279)):
 
 $$\underbrace{\big(\text{scores} + \text{bias}\big)}_{\text{L223}} + \underbrace{\text{causal\_mask}}_{\text{L229}}$$
 
 Fused path (`forward`,
-[`attention.py:171-173`](../../qwenmoe/model/attention.py#L171), then SDPA
+[`attention.py:231-233`](../../qwenmoe/model/attention.py#L231), then SDPA
 adds `attn_mask` to the scaled scores):
 
 $$\text{scores} + \underbrace{\big(\text{causal\_mask} + \text{bias}\big)}_{\text{attn\_mask, L173}}$$
@@ -649,7 +649,7 @@ softmax those entries are $e^{-\infty} = 0$ either way.
 ### 6.3 Solved by hand — head 0
 
 Slopes for $H = 2$ (doc 004 §Step 8;
-[`positional.py:131-143`](../../qwenmoe/model/positional.py#L131)):
+[`positional.py:152-164`](../../qwenmoe/model/positional.py#L152)):
 $\text{start} = 2^{-8/2} = 2^{-4} = 0.0625$, then $m_h = \text{start}^{\,h}$:
 
 $$m_1 = 0.0625, \qquad m_2 = 0.0625^2 = 0.00390625.$$
@@ -728,7 +728,7 @@ This step is **exact** — associativity/commutativity of `+`, and
 ## Part 7 — `MLAAttention`'s fused path
 
 `MLAAttention.forward`
-([`attention.py:352-358`](../../qwenmoe/model/attention.py#L352)) gets the
+([`attention.py:417-429`](../../qwenmoe/model/attention.py#L417)) gets the
 same treatment, **simpler**:
 
 ```python
@@ -749,7 +749,7 @@ if document_mask is None and kv_len == seq_len:
   `cat([q_content, q_rope], dim=-1)`, width $d_k + d_k^{\text{rope}}$, and
   `forward_with_trace` hard-codes exactly
   $1/\sqrt{d_k + d_k^{\text{rope}}}$
-  ([`attention.py:395`](../../qwenmoe/model/attention.py#L395)). They
+  ([`attention.py:466`](../../qwenmoe/model/attention.py#L466)). They
   match with nothing to pass.
 
 The online-softmax machinery of Part 5 is identical. Doc 016's verify
@@ -922,7 +922,7 @@ figures.
   $N{-}1$) attends over $N$ cached keys — query and key positions no
   longer line up $1{:}1$, so `kv_len != seq_len`, and `forward` takes the
   explicit-`attn_mask` branch with `_causal_position_mask` doing the
-  alignment (journal 029; [`attention.py:142-148`](../../qwenmoe/model/attention.py#L142)).
+  alignment (journal 029; [`attention.py:171-177`](../../qwenmoe/model/attention.py#L171)).
 
 ---
 
@@ -1017,7 +1017,7 @@ If you change the running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Fused SDPA path | [021 · Part 2 — The line where the paths part](021-fused-attention-sdpa.md#part-2--the-line-where-the-paths-part) | [journal 021](../../journey_of_a_model/021-fused-attention-sdpa.md) | [`qwenmoe/model/attention.py:169`](../../qwenmoe/model/attention.py#L169) |
+| Fused SDPA path | [021 · Part 2 — The line where the paths part](021-fused-attention-sdpa.md#part-2--the-line-where-the-paths-part) | [journal 021](../../journey_of_a_model/021-fused-attention-sdpa.md) | [`qwenmoe/model/attention.py:222`](../../qwenmoe/model/attention.py#L222) |
 
 **Verified by:** [`verify_021_fused_attention_sdpa.py`](verify_021_fused_attention_sdpa.py) (`uv run python docs/math/verify_021_fused_attention_sdpa.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -1025,7 +1025,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-050). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
