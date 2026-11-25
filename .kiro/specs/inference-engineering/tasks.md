@@ -159,7 +159,7 @@
     prediction vs measurement. Say plainly where they disagree.
   - Syllabus weeks 1 and 7. _Requirements: 2, 1.2_
 
-- [ ] 9. Paged KV cache
+- [x] 9. Paged KV cache
   - `qwenmoe/infer/paged_cache.py`: `BlockPool`, `BlockTable` (with
     `truncate`), `PagedLayerKVCache`, `PagedLatentKVCache`, `OutOfBlocks`;
     preallocated per-layer storage; `build_paged_kv_cache`. The cache

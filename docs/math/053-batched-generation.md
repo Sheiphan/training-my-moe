@@ -241,7 +241,7 @@ on both models).
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [052 A real model through the same engine](052-a-real-model-through-the-same-engine.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [052 A real model through the same engine](052-a-real-model-through-the-same-engine.md) · next: [054 The paged KV cache](054-paged-kv-cache.md) →
 
 **This doc adds to the architecture:** slot accounting for a left-padded batch, the expected width of a ragged batch, experts touched, the floor per batch size against measured step times on both models, and what was excluded. (Code: `qwenmoe/infer/batch.py, scripts/bench_batch.py`.)
 
@@ -249,7 +249,7 @@ on both models).
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Batched generation: slots, padding waste, roofline check | [053 · Part 1 — Slots: what a left-padded batch computes...](053-batched-generation.md#part-1--slots-what-a-left-padded-batch-computes-hand-then-the-real-code) | [journal 053](../../journey_of_a_model/053-batched-generation.md) | [`qwenmoe/infer/batch.py:59`](../../qwenmoe/infer/batch.py#L59) |
+| Batched generation: slots, padding waste, roofline check | [053 · Part 1 — Slots: what a left-padded batch computes...](053-batched-generation.md#part-1--slots-what-a-left-padded-batch-computes-hand-then-the-real-code) | [journal 053](../../journey_of_a_model/053-batched-generation.md) | [`qwenmoe/infer/batch.py:60`](../../qwenmoe/infer/batch.py#L60) |
 
 **Verified by:** [`verify_053_batched_generation.py`](verify_053_batched_generation.py) (`uv run python docs/math/verify_053_batched_generation.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -257,7 +257,7 @@ on both models).
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-053). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-054). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

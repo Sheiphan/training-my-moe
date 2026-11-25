@@ -84,6 +84,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "MOEPAD": ("MoE token_mask: pads never reach the router", 51, "infer", None),
     "REAL": ("Real model: dense Qwen3-1.7B via hf_import", 52, "infer", None),
     "BATCHGEN": ("Batched generation: slots, padding waste, roofline check", 53, "infer", None),
+    "PAGED": ("Paged KV cache: blocks, block tables, gather", 54, "infer", None),
 }
 
 GROUPS = [
@@ -138,6 +139,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("REAL", "BUDGET", "same arithmetic", DOT, None), ("REAL", "PROF", "contrast: device-bound", DOT, None),
     ("PADMASK", "BATCHGEN", "makes ragged batches exact", DOT, None), ("MOEPAD", "BATCHGEN", "pads out of routing", DOT, None),
     ("BUDGET", "BATCHGEN", "floor per batch size", DOT, None), ("REAL", "BATCHGEN", "Part B model", DOT, None),
+    ("BATCHGEN", "PAGED", "same batch, paged storage", DOT, None), ("KVC", "PAGED", "same protocol, same K/V", DOT, None),
+    ("BUDGET", "PAGED", "bytes it reserves", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -262,6 +265,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     53: ("Batched generation", "slot accounting for a left-padded batch, the expected width of a ragged batch, experts touched, the floor per batch size against measured step times on both models, and what was excluded",
          "qwenmoe/infer/batch.py, scripts/bench_batch.py",
          "**Reuses 047's budget arithmetic and 050/051's padding stack**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    54: ("The paged KV cache", "internal fragmentation by hand (at most b-1 slots per sequence), reserved-vs-live memory for three schemes on a seeded mixed-length workload, block-table indexing, the gather layout of a ragged batch, and what the gather costs against torch.cat",
+         "qwenmoe/infer/paged_cache.py, scripts/bench_paged.py",
+         "**Reuses 047's KV bytes per token and 053's batch driver**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
 }
 
 
@@ -322,6 +328,7 @@ REFS: dict[str, tuple[str, str]] = {
     "MOEPAD": ("qwenmoe/model/moe.py", r"^    def _forward_masked"),
     "REAL": ("qwenmoe/infer/hf_import.py", r"^def load_qwen3"),
     "BATCHGEN": ("qwenmoe/infer/batch.py", r"^def generate_batch"),
+    "PAGED": ("qwenmoe/infer/paged_cache.py", r"^class BlockPool"),
 }
 ROOT = HERE.parent.parent
 
@@ -413,6 +420,7 @@ STEPS: dict[str, str] = {
     "MOEPAD": r"^## Part 3 — The fix",
     "REAL": r"^## Part 4 — How far above its floor",
     "BATCHGEN": r"^## Part 1 — Slots",
+    "PAGED": r"^## Part 1 — Internal fragmentation",
 }
 
 
@@ -468,7 +476,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-053): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-054): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model", "#fecdd3", "#be123c"),
 ]
 
 
