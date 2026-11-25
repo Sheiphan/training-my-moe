@@ -221,3 +221,117 @@ class DataConfig:
             raise ValueError(f"corpus_chars must be >= 1 if set, got {self.corpus_chars}")
         if isinstance(self.cache_dir, str):
             self.cache_dir = Path(self.cache_dir)
+
+
+@dataclass
+class EngineConfig:
+    """Knobs for the inference engine in `qwenmoe/infer/` (inference-engineering
+    spec, `.kiro/specs/inference-engineering/`).
+
+    Every field is inert until the task that owns it lands (the comment on
+    each field names the task), and every default is the *off* or the most
+    conservative value, so building an `EngineConfig()` changes nothing about
+    how a model trains or how `generate()` behaves. `tests/test_infer_config.py`
+    keeps a ledger of which task wires which field.
+    """
+
+    # -- paged KV cache (task 9) --
+    block_size: int = 16                    # tokens per KV block
+    num_blocks: int = 256                   # blocks in the pool
+
+    # -- continuous-batching engine (task 10) --
+    max_num_seqs: int = 16                  # concurrently running requests
+    max_num_batched_tokens: int = 2048      # tokens in one iteration
+    preemption: Literal["recompute"] = "recompute"
+    block_headroom: int = 1                 # spare blocks required to admit a request
+    max_queue: int = 128                    # bound on the waiting queue
+
+    # -- chunked prefill (task 11) --
+    chunked_prefill: bool = False
+    prefill_chunk_tokens: int = 256
+
+    # -- prefix caching (task 12) --
+    prefix_caching: bool = False
+
+    # -- speculative decoding (task 14) --
+    speculative: Literal["off", "ngram", "mtp"] = "off"
+    num_draft_tokens: int = 4
+
+    # -- quantization (task 16) --
+    weight_quant: Literal["none", "int8", "int4"] = "none"
+    quant_group_size: int = 64
+    kv_quant: Literal["none", "int8"] = "none"
+
+    # -- MoE gather path (task 17) --
+    moe_gather_threshold: int = 0           # tokens/step below which the gather path runs; 0 == off
+
+    def __post_init__(self) -> None:
+        if self.block_size < 1 or (self.block_size & (self.block_size - 1)) != 0:
+            raise ValueError(f"block_size must be a power of two >= 1, got {self.block_size}")
+        if self.num_blocks < 1:
+            raise ValueError(f"num_blocks must be >= 1, got {self.num_blocks}")
+        if self.max_num_seqs < 1:
+            raise ValueError(f"max_num_seqs must be >= 1, got {self.max_num_seqs}")
+        if self.max_num_batched_tokens < 1:
+            raise ValueError(
+                f"max_num_batched_tokens must be >= 1, got {self.max_num_batched_tokens}"
+            )
+        if self.block_headroom < 0:
+            raise ValueError(f"block_headroom must be >= 0, got {self.block_headroom}")
+        if self.max_queue < 1:
+            raise ValueError(f"max_queue must be >= 1, got {self.max_queue}")
+        if self.prefill_chunk_tokens < 1:
+            raise ValueError(
+                f"prefill_chunk_tokens must be >= 1, got {self.prefill_chunk_tokens}"
+            )
+        if self.prefill_chunk_tokens > self.max_num_batched_tokens:
+            raise ValueError(
+                f"prefill_chunk_tokens ({self.prefill_chunk_tokens}) must not exceed "
+                f"max_num_batched_tokens ({self.max_num_batched_tokens})"
+            )
+        if self.num_draft_tokens < 1:
+            raise ValueError(f"num_draft_tokens must be >= 1, got {self.num_draft_tokens}")
+        if self.quant_group_size < 2 or self.quant_group_size % 2 != 0:
+            # even, so two int4 values always pack into whole bytes
+            raise ValueError(
+                f"quant_group_size must be an even number >= 2, got {self.quant_group_size}"
+            )
+        if self.moe_gather_threshold < 0:
+            raise ValueError(
+                f"moe_gather_threshold must be >= 0, got {self.moe_gather_threshold}"
+            )
+
+    def check_fits(self, model_config: ModelConfig) -> None:
+        """Raise if the block pool cannot hold even one full-length sequence
+        of `model_config` (a pool that small could never finish a request).
+        Separate from `__post_init__` because the pool size and the model
+        are only compared once both exist."""
+        capacity_tokens = self.num_blocks * self.block_size
+        if capacity_tokens < model_config.max_seq_len:
+            raise ValueError(
+                f"block pool holds {capacity_tokens} tokens "
+                f"({self.num_blocks} blocks x {self.block_size}) but the model's "
+                f"max_seq_len is {model_config.max_seq_len}: not even one full-length "
+                f"sequence would fit"
+            )
+
+
+@dataclass
+class ServeConfig:
+    """Knobs for the HTTP serving surface (task 18). Inert until then."""
+
+    host: str = "127.0.0.1"
+    port: int = 8000
+    request_timeout_s: float = 120.0
+    drain_grace_s: float = 30.0             # SIGTERM -> abort remaining streams after this
+    retry_after_s: int = 1                  # value of Retry-After on 429/503
+
+    def __post_init__(self) -> None:
+        if not (0 <= self.port <= 65535):
+            raise ValueError(f"port must be in [0, 65535], got {self.port}")
+        if self.request_timeout_s <= 0:
+            raise ValueError(f"request_timeout_s must be > 0, got {self.request_timeout_s}")
+        if self.drain_grace_s < 0:
+            raise ValueError(f"drain_grace_s must be >= 0, got {self.drain_grace_s}")
+        if self.retry_after_s < 0:
+            raise ValueError(f"retry_after_s must be >= 0, got {self.retry_after_s}")

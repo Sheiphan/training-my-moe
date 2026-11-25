@@ -1,0 +1,491 @@
+# Design Document
+
+## Overview
+
+This adds one new package, `qwenmoe/infer/`, plus a handful of narrowly
+scoped, off-by-default hooks in existing modules. It does not wrap vLLM or
+SGLang. It rebuilds the same ideas (batched decode, paged KV cache, prefix
+caching, continuous batching, speculative decoding, weight quantization,
+an HTTP surface) in readable PyTorch, and then measures that implementation
+against the real engines on the `[GPU]` tasks. The point is understanding,
+so where a production system uses a fused kernel this design uses the
+obvious PyTorch version and says what the gap costs.
+
+Governing constraints:
+
+1. **One oracle.** The existing single-request `generate()` under greedy
+   decoding is the ground truth. Every new decode path is tested to emit the
+   same token ids. Anything that cannot be tested this way (sampling,
+   speculative acceptance) is tested by distribution with a stated bound.
+2. **Default path unchanged.** Existing signatures, defaults and numerics
+   are untouched. Each hook added to an existing module is an optional
+   argument whose default reproduces today's output `torch.equal`.
+3. **Trace parity.** `forward_with_trace` is not extended. Paged, ragged
+   and quantized variants raise `NotImplementedError` from the trace path.
+4. **A synchronous core.** `Engine.step()` is a plain, deterministic
+   function of the engine state. Threads, asyncio and HTTP wrap it and never
+   contain scheduling logic, so the scheduler is unit-testable with a fake
+   clock and no sleeping.
+5. **No new dependencies.** Standard library for HTTP and metrics.
+
+```mermaid
+graph TD
+    subgraph existing["existing (unchanged defaults)"]
+        MODEL["model/transformer.py
+        QwenMoEModel.forward"]
+        ATT["model/attention.py
+        Attention / MLAAttention"]
+        MOE["model/moe.py
+        MoELayer.forward"]
+        KV["model/kv_cache.py
+        LayerKVCache / LatentKVCache"]
+        GEN["model/generate.py
+        generate  (the oracle)"]
+        MTP["model/mtp.py
+        MTPHead"]
+    end
+    subgraph infer["new: qwenmoe/infer/"]
+        BUD["budget.py
+        KV budget + roofline"]
+        WL["workload.py + bench.py
+        arrivals, percentiles, goodput"]
+        BAT["batch.py
+        generate_batch (ragged)"]
+        PAG["paged_cache.py
+        BlockPool, block tables"]
+        PFX["prefix_cache.py
+        hashed blocks, LRU"]
+        REQ["request.py
+        Request, SamplingParams"]
+        SCH["scheduler.py
+        admit, preempt, chunk"]
+        ENG["engine.py
+        Engine.step()"]
+        STR["streaming.py
+        incremental detok, stop strings"]
+        SPEC["speculative.py
+        drafters + verify"]
+        QNT["quant.py
+        int8/int4 weights, int8 KV"]
+        MST["moe_stats.py + ep_model.py
+        load, imbalance, all-to-all model"]
+        SRV["server.py + metrics.py
+        HTTP, SSE, /metrics"]
+        CAP["capacity.py
+        curves -> replicas"]
+    end
+    BAT --> GEN
+    PAG --> KV
+    PFX --> PAG
+    SCH --> PAG & PFX & REQ
+    ENG --> SCH & BAT & STR & SPEC
+    SPEC --> MTP
+    ENG --> MODEL
+    MODEL --> ATT & MOE
+    QNT --> MODEL
+    SRV --> ENG
+    WL --> ENG & SRV
+    CAP --> WL
+    BUD --> MODEL
+    MST --> MOE
+```
+
+## Hooks into existing modules
+
+These are the only edits to existing files. Each one is an optional argument.
+
+### `QwenMoEModel.forward` and per-row positions (Requirement 2)
+
+Today `forward` builds one 1-D `positions = torch.arange(offset, offset +
+seq_len)` shared by every row (`transformer.py`, around line 114). A ragged
+batch needs a different position for each row's tokens. New optional
+arguments:
+
+```python
+def forward(self, input_ids, targets=None, kv_caches=None, position_offset=0,
+            positions: Tensor | None = None,      # (B, S) per-row positions; None -> today's arange
+            attn_mask: Tensor | None = None,      # (B, 1, S, T) additive, hides padding / other rows
+            token_mask: Tensor | None = None):    # (B, S) bool, False = padding, excluded from MoE routing
+```
+
+`positions=None` takes today's code path unchanged. With `positions` given,
+the positional module must accept a `(B, S)` tensor. Whether `RoPE`,
+`NoPE` and `ALiBi` in `model/positional.py` already broadcast over a batch
+dimension is **not assumed**; task 2 reads that module and either confirms
+it or extends it, behind the same default-identical test.
+
+`attn_mask` composes with the existing `document_mask` the same way: an
+additive `-inf` mask on top of the causal mask.
+
+### Padding must not reach the experts (Requirement 2, 9)
+
+A padded token is a real token to `MoELayer` unless told otherwise: it gets
+routed, takes expert capacity, and distorts the load statistics and (in
+training mode) the balancer. `token_mask` is threaded to `MoELayer.forward`,
+which drops masked positions before routing and writes zeros back. It
+defaults to `None`, meaning all tokens are real. Both `dispatch_batched` and
+the loop fallback honor it. A test pins "padding does not change a real
+token's output" with a MoE config (this is exactly the failure that a dense
+model would not show).
+
+### Cache protocol (Requirement 3)
+
+`Attention` and `MLAAttention` call `kv_cache.append(k, v)` and read
+`.length`. A paged cache implements the same three members, so the attention
+modules need no edits:
+
+```python
+class PagedLayerKVCache:      # one per layer, holds block tables for the whole batch
+    def append(self, k_new, v_new) -> tuple[Tensor, Tensor]: ...   # writes into blocks, returns gathered (k, v)
+    @property
+    def length(self) -> int: ...
+    @property
+    def nbytes(self) -> int: ...
+```
+
+`append` writes the new keys/values into the sequences' blocks and returns
+the **gathered, contiguous** `(k, v)` for the batch (padded to the longest
+row, with the matching `attn_mask` supplied by the engine). This
+gather-then-attend design is simple and correct. It is **not** how vLLM does
+it (a fused paged-attention kernel reads blocks in place), and it copies the
+whole prefix on every decode step. That copy is a known, deliberate cost; the
+benchmark in task 7 measures it and task 14 compares against the real kernel.
+A Triton paged-attention kernel is a stretch goal behind `[GPU]`, not part of
+the required path.
+
+## New modules
+
+### `config.py` additions
+
+```python
+@dataclass
+class EngineConfig:
+    block_size: int = 16                  # tokens per KV block
+    num_blocks: int = 256                 # pool size
+    max_num_seqs: int = 16                # concurrent running requests
+    max_num_batched_tokens: int = 2048    # tokens per iteration
+    chunked_prefill: bool = False
+    prefill_chunk_tokens: int = 256
+    prefix_caching: bool = False
+    preemption: Literal["recompute"] = "recompute"
+    block_headroom: int = 1               # spare blocks required at admission
+    speculative: Literal["off", "ngram", "mtp"] = "off"
+    num_draft_tokens: int = 4
+    weight_quant: Literal["none", "int8", "int4"] = "none"
+    quant_group_size: int = 64
+    kv_quant: Literal["none", "int8"] = "none"
+    moe_gather_threshold: int = 0         # tokens/step below which the gather expert path runs; 0 = off
+    max_queue: int = 128                  # waiting-queue bound
+
+@dataclass
+class ServeConfig:
+    host: str = "127.0.0.1"
+    port: int = 8000
+    request_timeout_s: float = 120.0
+    drain_grace_s: float = 30.0
+    retry_after_s: int = 1
+```
+
+Validation in `__post_init__`: positive sizes, `block_size` a power of two,
+`num_blocks * block_size >= max_seq_len` of at least one sequence,
+`prefill_chunk_tokens <= max_num_batched_tokens`, `num_draft_tokens >= 1`,
+`int4` requires `quant_group_size` dividing every quantized `in_features`.
+Each field gets a CLI flag on the scripts that use it, and the existing
+"every config field is reachable from the CLI" test is extended.
+
+### `budget.py` (Requirement 1.1-1.3)
+
+Pure arithmetic, no model construction (the lesson of journal 037: an
+estimator that builds a real model can OOM on the config it is estimating).
+
+```python
+def kv_bytes_per_token(cfg: ModelConfig, dtype_bytes: int) -> int
+def weight_bytes(cfg: ModelConfig, dtype_bytes: int) -> int            # reuses train/scaling.py param counts
+def max_concurrent_sequences(cfg, dtype_bytes, memory_bytes, context_len, reserve_frac) -> int
+def decode_step_lower_bound_s(cfg, batch, context_len, dtype_bytes, mem_bw_bytes_s) -> float
+def arithmetic_intensity(cfg, batch, context_len, dtype_bytes) -> float
+```
+
+Hardware figures are always arguments. The module ships no table of GPU
+specs, so it cannot assert a number about a named device. The MoE case is
+the subtle one: weight bytes *read per step* is not total weight bytes. It is
+the dense weights plus the experts touched, which depends on batch size and
+routing (Requirement 9.2). `budget.py` takes an `experts_touched` argument,
+defaulting to "all" (an upper bound), and `moe_stats.py` supplies the
+measured value.
+
+### `workload.py` and `bench.py` (Requirement 1.4-1.6)
+
+A workload is a small dataclass serialised next to the results:
+
+```python
+@dataclass
+class Workload:
+    arrival: Literal["poisson", "closed"]; rate_rps: float | None; concurrency: int | None
+    prompt_len: Distribution; output_len: Distribution     # e.g. lognormal or empirical, with params
+    shared_prefix_frac: float; shared_prefix_len: int
+    n_requests: int; warmup_requests: int; seed: int
+```
+
+`bench.py` replays it against any `Backend` (`submit(request) -> async
+token stream`): the in-process engine, the HTTP server, or an external
+OpenAI-compatible endpoint, so the same workload file drives the from-scratch
+engine, vLLM and SGLang. Percentiles are computed from per-request records,
+warm-up requests are excluded, and **open-loop** (arrivals independent of
+completions) is the default for latency claims, because closed-loop hides
+queueing. Goodput is the rate of requests meeting a stated TTFT and TPOT SLO.
+
+### `batch.py` (Requirement 2)
+
+`generate_batch(model, tokenizer, prompts, ...) -> list[str]` left-pads to
+the longest prompt, builds per-row `positions` (so a row's real tokens sit at
+positions `0..len-1` regardless of padding), an `attn_mask` that hides
+padding, and a `token_mask` for the MoE. It decodes with per-row stop
+tracking. This is the first real consumer of the hooks above and the
+stepping stone for the engine: the engine's forward is `generate_batch`'s
+loop with a scheduler deciding the batch each step.
+
+Left-padding keeps every row's *last* token in the same column, so the
+next-token logits are one slice `logits[:, -1, :]`. The cost is wasted
+compute on pads; continuous batching (below) removes most of it.
+
+### `paged_cache.py` and `prefix_cache.py` (Requirements 3, 4)
+
+```python
+class BlockPool:
+    def __init__(self, num_blocks, block_size, layout): ...    # one big tensor per layer: (num_blocks, block_size, ...)
+    def allocate(self) -> int            # raises OutOfBlocks
+    def free(self, block_id: int) -> None
+    def ref(self, block_id) -> None; def unref(self, block_id) -> None
+    stats: used, free, fragmentation
+```
+
+Storage is one preallocated tensor per layer of shape
+`(num_blocks, block_size, n_kv_heads, head_dim)` for K and V (or
+`(num_blocks, block_size, latent_dim)` and the RoPE key for MLA). Preallocating
+removes the allocator from the hot loop, makes `OutOfBlocks` an explicit
+condition the scheduler can react to, and makes "memory reserved vs memory
+used" (Requirement 3.6) a simple count.
+
+A `BlockTable` is a per-sequence list of physical block ids. Position `p`
+lives in `block_table[p // block_size]` at offset `p % block_size`.
+
+**Prefix cache.** A full block's key is `hash((parent_block_hash,
+tuple(token_ids_in_block)))`, so a block is only reused when everything
+before it matches too. A hit increments the reference count and skips
+prefill for those tokens. Blocks are immutable once full and shared; a
+sequence appending into a shared, partially-full block copies it first
+(copy-on-write). A block whose refcount hits zero moves to an LRU list and
+is reclaimed only when `allocate` finds the free list empty.
+
+Hash collisions: a hit is **verified** against the stored token ids rather
+than trusted on the hash alone, so a collision costs a miss, never a wrong
+answer.
+
+### `request.py`, `scheduler.py`, `engine.py` (Requirement 5)
+
+```python
+@dataclass
+class SamplingParams: temperature, top_k, top_p, min_p, repetition_penalty, seed,
+                      max_new_tokens, stop: tuple[str, ...]
+
+@dataclass
+class Request: id, prompt_ids, params, arrival_time, priority,
+               state: Literal["waiting","running","finished","aborted"],
+               output_ids, block_table, num_computed_tokens, finish_reason
+```
+
+`Scheduler.schedule() -> Plan` runs once per iteration:
+
+1. Retire finished/aborted requests and free their blocks.
+2. Keep running requests; for each, ensure a block exists for its next
+   token. If the pool is empty, **preempt** the lowest-priority running
+   request (latest arrival by default): free its blocks, set
+   `num_computed_tokens = 0`, return it to the front of `waiting`
+   (recompute on re-admission; prefix caching makes the recompute cheaper
+   when on).
+3. Admit waiting requests in order while `max_num_seqs`,
+   `max_num_batched_tokens` and block headroom allow. A prompt longer than
+   the remaining token budget is **chunked** when `chunked_prefill` is on, and
+   waits otherwise.
+4. Return a `Plan`: which requests prefill (and how many tokens each) and
+   which decode.
+
+`Engine.step()` takes the plan, runs the forward, samples, appends tokens,
+updates states and emits events. Decision: with chunked prefill, an
+iteration makes **two forward calls** (one for the prefill chunks, one for
+the decode rows) rather than one fused variable-length call. The schedule
+and the memory behavior are the same as production's, the code stays
+shorter, and the cost (weights read twice per mixed iteration) is something
+the write-up states and measures. A single varlen call is a stretch goal that
+needs a flat-token layout for attention.
+
+Fairness and starvation: waiting order is FCFS within priority; a preempted
+request keeps its original arrival time, so it is not starved behind new
+arrivals. Preemption is the only memory-pressure response in the first
+version; swapping to CPU is out of scope.
+
+Determinism: the engine takes a `clock` and a per-request `torch.Generator`
+seeded from `SamplingParams.seed`, so a seeded request's samples do not
+depend on its batch-mates (Requirement 6.2). Without a seed the engine uses
+its own generator.
+
+### `streaming.py` (Requirement 6)
+
+An incremental detokenizer holds back bytes of an incomplete UTF-8 sequence
+(the byte-level BPE can split a character across tokens) and emits text only
+at character boundaries. Stop strings are matched on the **decoded text
+stream** with a hold-back buffer of `len(longest_stop) - 1` characters, so a
+partial match is not shown until it resolves; on a full match the text
+before it is flushed and the request finishes with reason `stop`.
+
+### `speculative.py` (Requirement 7)
+
+```python
+class Drafter(Protocol):
+    def propose(self, req: Request, k: int) -> list[int]: ...
+
+class NgramDrafter:   # prompt lookup: find the last n tokens earlier in the context, propose what followed
+class MTPDrafter:     # run the model's MTPHead on the trunk hidden state of the last committed token
+```
+
+**Verify.** Feed `[last_committed, d1..dk]` in one forward. Position `i`'s
+logits give the target distribution for draft `d_{i+1}`.
+
+- *Greedy:* accept `d_{i+1}` while it equals the argmax at position `i`; at
+  the first mismatch, commit the argmax instead. If all `k` match, commit
+  the extra token from position `k`. Output is token-identical to plain
+  greedy by construction.
+- *Sampling:* the standard rejection rule. Accept `d` with probability
+  `min(1, p_target(d) / q_draft(d))`; on rejection, resample from
+  `norm(max(0, p_target - q_draft))`. This preserves the target
+  distribution exactly. The n-gram drafter is deterministic, so `q` is a
+  point mass and the rule reduces to "accept with probability
+  `p_target(d)`."
+
+**Rollback.** The verify forward wrote `k+1` positions into the cache.
+After acceptance the engine truncates the block table to the committed
+length (`BlockTable.truncate(n)`), freeing any block that is now empty, and
+resets `num_computed_tokens`. A test covers a rejection that falls on a
+block boundary.
+
+**MTP caveat.** `MTPHead` was trained to predict tokens at offset +2, +3 from
+the trunk's hidden state, and the project's checkpoints that have
+`mtp_depth > 0` are the only ones that can use `MTPDrafter`. The
+implementation must read `model/mtp.py` and `_mtp_losses` first to see
+exactly what the head consumes (the chain in journal 028), because a drafter
+that feeds it the wrong thing will "work" and accept almost nothing. The
+task measures acceptance rate before claiming a speedup.
+
+### `quant.py` (Requirement 8)
+
+`QuantLinear(nn.Module)` stores an `int8` (or two int4 values packed in one
+`uint8`) weight with per-group fp16/fp32 scales, and dequantizes in
+`forward` before the matmul. A converter walks a model and swaps the
+`nn.Linear` leaves whose names match an allow-list (attention projections,
+`w_gate`/`w_up`/`w_down` of routed and shared experts, the LM head); norms,
+embeddings and the router stay in full precision (the router's top-k is
+sensitive to small logit shifts).
+
+This is **dequantize-then-matmul**. It reduces resident memory and weight
+bandwidth only if the dequantize is fused with the matmul, which this version
+does not do. The results must say so (Requirement 8.5). A fused low-precision
+kernel is the `[GPU]` stretch, and the honest expected outcome on a laptop is
+"smaller, not faster," which is itself the lesson.
+
+KV quantization stores int8 K/V plus a per-(token, head) scale inside the
+paged cache and dequantizes in `append`'s gather.
+
+### `moe_stats.py` and `ep_model.py` (Requirement 9)
+
+`moe_stats` hooks `MoELayer` routing (the trace machinery already records
+router decisions) to count, per layer and step, which experts are touched and
+how many tokens each receives, then reports the distinct-experts-per-step
+curve over batch size, bytes of expert weights read, and the imbalance
+factor `max(load) / mean(load)`.
+
+`ep_model` is arithmetic: given `E` experts over `G` devices, a measured
+per-expert load, hidden size, dtype and a link bandwidth argument, it
+estimates dispatch and combine all-to-all volume and time, and the step time
+when the busiest device sets the pace. Everything it returns is labelled
+**estimated**.
+
+The gather-based expert path (Requirement 9.1) is for tiny batches: with
+`T` tokens and top-`k` experts there are only `T*k` (token, expert) pairs, so
+gather those experts' weights (or loop over the distinct experts) instead of
+building the sorted capacity grid `dispatch_batched` uses. It is selected by
+`moe_gather_threshold`; `0` keeps today's path.
+
+### `server.py` and `metrics.py` (Requirement 10)
+
+`ThreadingHTTPServer` handlers translate requests into `Engine.submit(...)`.
+One **engine thread** loops `Engine.step()` and publishes token events to
+per-request queues the handler threads drain, which keeps all model and
+scheduler state single-threaded. SSE is written as chunked
+`text/event-stream` with `data: {...}\n\n` events and a final `[DONE]`.
+A client disconnect (a write that raises) triggers `Engine.abort(id)`.
+
+`metrics.py` is a small counter/gauge/histogram registry that renders the
+Prometheus text exposition format. Histogram buckets are fixed and
+documented, because a bucket layout is a decision about what is measurable.
+
+Lifecycle: `/readyz` is false until the model is loaded, a warm-up request
+has completed, and the engine loop is running. On SIGTERM the server flips
+`/readyz` to false (so a load balancer stops sending traffic), rejects new
+work with `503 Retry-After`, waits up to `drain_grace_s` for in-flight
+requests, aborts the rest, and exits.
+
+### `capacity.py` (Requirement 13.1)
+
+Input: a measured curve (offered load -> p99 TTFT/TPOT, from `bench.py`), an
+SLO, a target concurrency or request rate and a request mix. Output: the
+per-replica sustainable rate at the SLO (the last point on the curve inside
+it), replicas needed with a stated headroom factor, and the arithmetic shown.
+It refuses to extrapolate beyond the measured range and says so.
+
+## Testing strategy
+
+- **Oracle tests.** For each decode path, a small CPU config (the existing
+  `SMOKE_TEST` size) and several prompts of different lengths: the path's
+  greedy output equals `generate()`'s. Parameterized over
+  `rope`/`nope`/`alibi`, GQA/MLA, softmax/sigmoid routing.
+- **Default-path tests.** Each hook has a test that calling it without the
+  new argument is `torch.equal` to a captured pre-change output.
+- **Scheduler tests** use a fake clock and a stub model that returns fixed
+  logits, so arrival order, admission, preemption and chunking are asserted
+  as exact schedules, not timings.
+- **Property tests** (hypothesis is not a dependency, so a seeded random
+  loop): random arrival times, lengths and pool sizes; invariants are that
+  every block is freed exactly once, no block is in two live tables unless
+  its refcount says so, and every finished request matches the oracle.
+- **Distribution tests** for speculative sampling use a tiny vocabulary and
+  enough samples that a stated chi-square bound is meaningful; the sample
+  size and bound are in the test, not hidden.
+- **Server tests** run the server on an ephemeral port in-process with the
+  `SMOKE_TEST` model: streaming, disconnect, `429`, drain.
+
+## Risks and where this design is least certain
+
+1. **Padding in MoE** (above). If `token_mask` is skipped, ragged-batch
+   outputs differ from the single-request oracle and the failure looks like a
+   numerical bug. The oracle test with a MoE config catches it.
+2. **Per-row positions in `positional.py`** may not broadcast over batch.
+   Task 2 starts by reading it; if ALiBi's bias is built for one shared
+   position vector it needs the larger change.
+3. **Gather-then-attend cost.** The paged cache will be slower than the
+   contiguous one on this machine. That is expected and measured, not a
+   defect. The risk is the opposite: a reader concluding "paging is slow."
+   The write-up must separate "paging saves memory" from "this gather is not
+   a fused kernel."
+4. **MPS vs CPU vs CUDA behavior differs.** Journal 035 measured a 13x MPS
+   slowdown for one config, and journal 041 an MPS allocator growth that
+   `empty_cache()` fixes. Benchmarks on MPS carry that caveat; only `[GPU]`
+   results speak about GPU serving.
+5. **Speculative decoding on a small, under-trained model.** The MTP head and
+   the model are weak, so acceptance may be near zero. A low acceptance rate
+   is a result, to be reported with its cause, not tuned away.
+6. **Time-dependent tests** are a recurring source of flakiness; scheduler
+   logic takes an injected clock and is never tested with `sleep`.
+7. **Not apples-to-apples.** vLLM/SGLang cannot load `qwenmoe` checkpoints,
+   so the engine comparison is at the workload level on a different (open)
+   model. Every comparison table says so (Requirement 11.4, 12).

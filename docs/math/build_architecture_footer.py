@@ -77,6 +77,9 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "STREAM": ("Incremental BPE trainer + streamed corpus prep", 39, "data", None),
     "SAMPLER": ("StepOffsetSampler + checkpoint retention", 41, "train", None),
     "ROOF": ("MFU + roofline: why the MoE dispatch is slow", 44, "tool", None),
+    "BUDGET": ("KV budget + decode roofline: bytes, FLOPs, floor", 47, "infer", None),
+    "BENCH": ("Benchmark harness: percentiles, open vs closed loop", 48, "infer", None),
+    "PROF": ("Decode profile: 60 host syncs per step", 49, "infer", None),
 }
 
 GROUPS = [
@@ -123,6 +126,9 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("ROUTER", "BAL", "", DOT, None), ("ATTN", "SPREAD", "", DOT, None),
     ("STREAM", "TOK", "merges, faster", DOT, None), ("STREAM", "DATA", "int32 tokens", DOT, None),
     ("SAMPLER", "DATA", "window offsets", DOT, None), ("ROOF", "BATCH", "explains its cost", DOT, None),
+    ("BUDGET", "KVC", "sizes its bytes", DOT, None), ("GEN", "BENCH", "timed by", DOT, None),
+    ("BUDGET", "BENCH", "floor to compare", DOT, None), ("BENCH", "PROF", "gap to explain", DOT, None),
+    ("PROF", "BATCH", "its syncs + re-stacking", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -226,6 +232,15 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     44: ("MFU and the roofline", "FLOPs per token, MFU from measured throughput, the profile shares, bytes-moved vs bandwidth, and the capacity-factor tail",
          "qwenmoe/model/moe.py, qwenmoe/train/scaling.py",
          "**Reuses the real `SCALE_300M` preset** (not a toy); measured H100 figures enter as labelled inputs. Also covers journal 045."),
+    47: ("KV budget and the decode roofline", "KV bytes per token (GQA and MLA), the weight bytes a decode step reads, FLOPs per token, arithmetic intensity, the batch ceiling and crossover",
+         "qwenmoe/infer/budget.py, qwenmoe/infer/hardware.py",
+         "Own 600-parameter `TINY` config by hand, then the real `SCALE_300M`; measured device bandwidth and matmul throughput enter as labelled inputs. Journal 046 has no math doc."),
+    48: ("Percentiles, queues and the baseline", "TTFT/TPOT/ITL, percentile interpolation and when p99 is resolved, Poisson arrivals, Lindley's queue recursion, Pollaczek-Khinchine, and the measured `generate()` baseline",
+         "qwenmoe/infer/bench.py, workload.py, backends.py",
+         "Hand-built five-request queue and `[1..5]`; measured baseline figures enter as labelled inputs and are compared with 047's floor."),
+    49: ("Where the decode step goes", "host-device syncs counted per operator, the cost of one sync, re-stacking traffic, what hooks and the profiler can and cannot resolve, and an estimated step budget",
+         "scripts/profile_decode.py, qwenmoe/model/moe.py",
+         "**Reuses the real `SCALE_300M` config** (as 044 and 047); measured profile figures enter as labelled inputs."),
 }
 
 
@@ -279,6 +294,9 @@ REFS: dict[str, tuple[str, str]] = {
     "STREAM": ("qwenmoe/tokenizer/bpe.py", r"^class ByteBPETokenizer"),
     "SAMPLER": ("qwenmoe/data/sampler.py", r"^class StepOffsetSampler"),
     "ROOF": ("qwenmoe/model/moe.py", r"^def dispatch_batched"),
+    "BUDGET": ("qwenmoe/infer/budget.py", r"^def decode_step\("),
+    "BENCH": ("qwenmoe/infer/bench.py", r"^def percentile\("),
+    "PROF": ("scripts/profile_decode.py", r"^def decode_steps"),
 }
 ROOT = HERE.parent.parent
 
@@ -363,6 +381,9 @@ STEPS: dict[str, str] = {
     "SPREAD": r"^## Part 2 — The forward pass, then", "CAP": r"^## Part 2 — `estimate_params`",
     "STREAM": r"^## Part 3 — The pair table", "SAMPLER": r"^## Part 2 — Resume is a pure function",
     "ROOF": r"^## Part 4 — The roofline",
+    "BUDGET": r"^## Part 4 — One decode step, and the roofline",
+    "BENCH": r"^## Part 2 — Percentiles",
+    "PROF": r"^## Part 1 — A host-device sync",
 }
 
 
@@ -418,11 +439,12 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
+    ("inference", "Inference engineering (046-049): budgets, benchmarks, the decode profile", "#fecdd3", "#be123c"),
 ]
 
 
 def era(n: int) -> str:
-    return "foundation" if n <= 11 else "modern" if n <= 31 else "evaluation" if n <= 38 else "hardware"
+    return "foundation" if n <= 11 else "modern" if n <= 31 else "evaluation" if n <= 38 else "hardware" if n <= 45 else "inference"
 
 
 def class_defs() -> list[str]:
@@ -480,7 +502,7 @@ def mermaid(n: int, highlight: bool = True) -> str:
 
 
 def legend(n: int | None = None) -> str:
-    sw = {"foundation": "🟦", "modern": "🟩", "evaluation": "🟪", "hardware": "🟧"}
+    sw = {"foundation": "🟦", "modern": "🟩", "evaluation": "🟪", "hardware": "🟧", "inference": "🟥"}
     parts = ["🟨 **introduced by this doc**"] if n else []
     parts += [f"{sw[k]} {title.split(':')[0]}" for k, title, *_ in ERAS]
     return "**Colour key:** " + " · ".join(parts) + ". Dotted lines are optional or alternative paths."
@@ -603,7 +625,7 @@ def _md_inline(text: str) -> str:
     return t
 
 
-ERA_SHORT = {"foundation": "Foundation", "modern": "Modernization", "evaluation": "Evaluation & scale", "hardware": "Real data & hardware"}
+ERA_SHORT = {"foundation": "Foundation", "modern": "Modernization", "evaluation": "Evaluation & scale", "hardware": "Real data & hardware", "inference": "Inference engineering"}
 
 
 def html_page() -> str:
@@ -677,6 +699,7 @@ PAGE = r"""<!doctype html>
   --m-fill:#D3EFDF; --m-stroke:#1F7A4A;       /* modernization */
   --e-fill:#E7DEFA; --e-stroke:#6B3FB8;       /* evaluation & scale */
   --h-fill:#FDE3CF; --h-stroke:#C2410C;       /* real data & hardware */
+  --i-fill:#FBD5DB; --i-stroke:#BE123C;       /* inference engineering */
   --display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
   --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
@@ -707,6 +730,7 @@ h1{font:700 clamp(28px,4vw,40px)/1.05 var(--display);letter-spacing:-.01em;margi
 .sw.modern{background:var(--m-fill);border-color:var(--m-stroke)}
 .sw.evaluation{background:var(--e-fill);border-color:var(--e-stroke)}
 .sw.hardware{background:var(--h-fill);border-color:var(--h-stroke)}
+.sw.inference{background:var(--i-fill);border-color:var(--i-stroke)}
 .sw.future{background:transparent;border:2px dashed #B9AF97}
 
 /* timeline */
@@ -761,6 +785,7 @@ h1{font:700 clamp(28px,4vw,40px)/1.05 var(--display);letter-spacing:-.01em;margi
 .erachip.modern{background:var(--m-fill);border-color:var(--m-stroke)}
 .erachip.evaluation{background:var(--e-fill);border-color:var(--e-stroke)}
 .erachip.hardware{background:var(--h-fill);border-color:var(--h-stroke)}
+.erachip.inference{background:var(--i-fill);border-color:var(--i-stroke)}
 
 /* schematic + spec sheet: full-bleed board, pan/zoom canvas, floating spec sheet */
 .stage{padding-inline:20px}
@@ -961,6 +986,7 @@ function source() {
     "  classDef modern fill:#D3EFDF,stroke:#1F7A4A,stroke-width:1.5px,color:#1E2430",
     "  classDef evaluation fill:#E7DEFA,stroke:#6B3FB8,stroke-width:1.5px,color:#1E2430",
     "  classDef hardware fill:#FDE3CF,stroke:#C2410C,stroke-width:1.5px,color:#1E2430",
+    "  classDef inference fill:#FBD5DB,stroke:#BE123C,stroke-width:1.5px,color:#1E2430",
     "  classDef cur fill:#F6D77A,stroke:#9A6200,stroke-width:3px,color:#1E2430,font-weight:600",
     "  classDef future fill:#F5F1E6,stroke:#B9AF97,stroke-width:1px,stroke-dasharray:4 3,color:#8C8574",
     "  classDef note fill:#FBF9F3,stroke:#B9AF97,stroke-dasharray:2 2,color:#555B66",
@@ -1304,6 +1330,9 @@ NOTATION: dict[int, list[tuple[str, str]]] = {
     41: [("$L$", "$S$ (`seq_len`); **not** the number of layers $L$ (`n_layers`)")],
     44: [("$E$", "$N$ (`n_routed_experts`)"),
          ("$T$", "the number of tokens in a micro-batch, $\\text{batch}\\times S$; **not** the per-sequence length of docs 005/026/027/035")],
+    47: [("$K$", "a byte count here (KV bytes one sequence reads per step), **not** $k$ (`top_k`)"),
+         ("$B$", "the number of *sequences* decoded together, not a batch of tokens $T$ as in 044")],
+    48: [("$S_i$", "the *service time* of request $i$ in seconds; **not** the sequence length $S$")],
 }
 NOTE_START = "<!-- notation:start (generated by build_architecture_footer.py) -->"
 NOTE_END = "<!-- notation:end -->"

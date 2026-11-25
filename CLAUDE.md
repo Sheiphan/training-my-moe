@@ -12,7 +12,7 @@ A Qwen-/DeepSeek-V2-era Mixture-of-Experts decoder-only transformer written from
 
 ```bash
 uv sync
-uv run pytest -q                              # ~543 tests
+uv run pytest -q                              # ~690 tests
 uv run pytest tests/test_moe.py -q            # one file
 uv run pytest tests/test_moe.py::test_name -q # one test
 
@@ -47,6 +47,7 @@ There is no linter or formatter configured. `main.py` is a placeholder.
 - `data/`: corpus download, tokenize, cache, `TokenDataset`, fixed-slice and step-offset samplers
 - `train/`: `trainer.py` (the large one: `Trainer`, `lr_multiplier`, checkpointing and pruning, JSON-lines logging), `optim.py` (AdamW param groups, Muon, `CombinedOptimizer`), `scaling.py` (param counts, Chinchilla budget), `compare.py` (compute-matched comparisons)
 - `viz/`: trace capture (`capture_trace`), used by `scripts/export_trace.py` and the trace tests
+- `infer/`: inference engineering (branch `inference-engineering`; spec in `.kiro/specs/inference-engineering/`): `budget` (KV bytes, roofline arithmetic, no model built), `hardware` (measures bandwidth and matmul throughput), `workload` + `bench` + `backends` (benchmark harness over `generate()`). Driven by `scripts/bench_infer.py` and `scripts/profile_decode.py`
 
 `scripts/train.py` builds `TrainConfig` by matching argparse destinations to dataclass field names, and a test fails if any `TrainConfig` field becomes unreachable from the CLI. Adding a `TrainConfig` field means adding a flag for it.
 

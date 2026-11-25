@@ -187,7 +187,8 @@ def estimate_params(config: ModelConfig) -> tuple[int, int]:
     if config.attention_variant == "mla":
         rope_head_dim = head_dim // 2
         attn_params = (
-            config.d_model * config.mla_latent_dim  # w_dkv
+            config.d_model * (config.n_heads * head_dim)  # w_q (was missing: found by the inference spec, task 2)
+            + config.d_model * config.mla_latent_dim  # w_dkv
             + config.mla_latent_dim * (config.n_heads * head_dim)  # w_uk
             + config.mla_latent_dim * (config.n_heads * head_dim)  # w_uv
             + config.d_model * (config.n_heads * rope_head_dim)  # w_qr

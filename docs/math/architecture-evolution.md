@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -57,6 +57,9 @@ flowchart TB
   subgraph G_infer["Inference"]
     GEN["generate(): decode loop"]
     SAMP["min-p + repetition penalty"]
+    BUDGET["KV budget + decode roofline: bytes, FLOPs, floor"]
+    BENCH["Benchmark harness: percentiles, open vs closed loop"]
+    PROF["Decode profile: 60 host syncs per step"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -125,16 +128,23 @@ flowchart TB
   STREAM -.->|int32 tokens| DATA
   SAMPLER -.->|window offsets| DATA
   ROOF -.->|explains its cost| BATCH
+  BUDGET -.->|sizes its bytes| KVC
+  GEN -.->|timed by| BENCH
+  BUDGET -.->|floor to compare| BENCH
+  BENCH -.->|gap to explain| PROF
+  PROF -.->|its syncs + re-stacking| BATCH
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
   classDef hardware fill:#fed7aa,stroke:#c2410c,color:#1f2937
+  classDef inference fill:#fecdd3,stroke:#be123c,color:#1f2937
   classDef cur fill:#fde68a,stroke:#b45309,stroke-width:4px,color:#111827,font-weight:bold
   classDef desc fill:#FBF9F3,stroke:#9ca3af,color:#111827,text-align:left
   class TOK,DATA,IDS,EMB,FNORM,HEAD,AUXC,N1,POS,ATTN,R1,N2,ROUTER,EXPERTS,SHARED,AUXLOSS,R2,LOSS,OPT,GEN,SCALE foundation
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
   class STREAM,SAMPLER,ROOF hardware
+  class BUDGET,BENCH,PROF inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -190,6 +200,9 @@ flowchart TB
 | Incremental BPE trainer + streamed corpus prep | [039 · Part 3 — The pair table, and why updating it equa...](039-bpe-incremental-counts-and-streaming.md#part-3--the-pair-table-and-why-updating-it-equals-recounting-it) | [journal 039](../../journey_of_a_model/039-real-pretraining-data-and-a-usable-bpe.md) | [`qwenmoe/tokenizer/bpe.py:104`](../../qwenmoe/tokenizer/bpe.py#L104) |
 | StepOffsetSampler + checkpoint retention | [041 · Part 2 — Resume is a pure function](041-step-offset-sampler-and-long-run-arithmetic.md#part-2--resume-is-a-pure-function) | [journal 041](../../journey_of_a_model/041-a-run-that-survives-the-night.md) | [`qwenmoe/data/sampler.py:56`](../../qwenmoe/data/sampler.py#L56) |
 | MFU + roofline: why the MoE dispatch is slow | [044 · Part 4 — The roofline](044-mfu-and-the-roofline.md#part-4--the-roofline) | [journal 044](../../journey_of_a_model/044-forty-five-minutes-on-a-real-h100.md) | [`qwenmoe/model/moe.py:322`](../../qwenmoe/model/moe.py#L322) |
+| KV budget + decode roofline: bytes, FLOPs, floor | [047 · Part 4 — One decode step, and the roofline](047-kv-budget-and-the-roofline.md#part-4--one-decode-step-and-the-roofline) | [journal 047](../../journey_of_a_model/047-the-kv-budget-and-the-decode-roofline.md) | [`qwenmoe/infer/budget.py:254`](../../qwenmoe/infer/budget.py#L254) |
+| Benchmark harness: percentiles, open vs closed loop | [048 · Part 2 — Percentiles (HAND)](048-percentiles-queues-and-the-baseline.md#part-2--percentiles-hand) | [journal 048](../../journey_of_a_model/048-the-benchmark-harness-and-the-baseline.md) | [`qwenmoe/infer/bench.py:197`](../../qwenmoe/infer/bench.py#L197) |
+| Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../journey_of_a_model/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:90`](../../scripts/profile_decode.py#L90) |
 
 ## Timeline
 

@@ -348,7 +348,7 @@ raises the intensity in 4.3, which only strengthens the "past the ridge" conclus
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [041 Step-offset sampler, long-run arithmetic](041-step-offset-sampler-and-long-run-arithmetic.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [041 Step-offset sampler, long-run arithmetic](041-step-offset-sampler-and-long-run-arithmetic.md) · next: [047 KV budget and the decode roofline](047-kv-budget-and-the-roofline.md) →
 
 **This doc adds to the architecture:** FLOPs per token, MFU from measured throughput, the profile shares, bytes-moved vs bandwidth, and the capacity-factor tail. (Code: `qwenmoe/model/moe.py, qwenmoe/train/scaling.py`.)
 
@@ -364,7 +364,7 @@ raises the intensity in 4.3, which only strengthens the "past the ridge" conclus
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-049). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -493,6 +493,7 @@ flowchart TB
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
   classDef hardware fill:#fed7aa,stroke:#c2410c,color:#1f2937
+  classDef inference fill:#fecdd3,stroke:#be123c,color:#1f2937
   classDef cur fill:#fde68a,stroke:#b45309,stroke-width:4px,color:#111827,font-weight:bold
   classDef desc fill:#FBF9F3,stroke:#9ca3af,color:#111827,text-align:left
   class TOK,DATA,IDS,EMB,FNORM,HEAD,AUXC,N1,POS,ATTN,R1,N2,ROUTER,EXPERTS,SHARED,AUXLOSS,R2,LOSS,OPT,GEN,SCALE foundation

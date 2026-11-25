@@ -1,0 +1,211 @@
+# Inference Engineering: from one token to thousands of users
+
+A 16-week self-study syllabus. It runs from "what happens when a model emits one token" to "serve an MoE model to thousands of concurrent users and know when it is healthy."
+
+It is built around this repo. `qwenmoe/` already has a KV cache (`model/kv_cache.py`), a generation loop (`model/generate.py`) and MoE routing (`model/moe.py`). Each phase has a lab that extends your own model first, then compares against a production engine (vLLM or SGLang) on a real GPU.
+
+**Core convention (same as the rest of this repo): no fabricated numbers.** Every throughput, latency and memory figure you write down comes from a measurement you ran, with the hardware and software versions recorded. Engine release numbers and vendor benchmark claims change quickly; use the official changelogs, not blog posts.
+
+## Hardware plan
+
+You are on macOS, so plan for two tiers.
+
+| Tier | What | Used for |
+|---|---|---|
+| Local (CPU / MPS) | `qwenmoe/`, `llama.cpp`, small models | Phases 0-2: mechanics, roofline math, from-scratch engine pieces |
+| Rented GPU (1 GPU, then 4-8 GPU node) | vLLM, SGLang, Triton, NCCL | Phases 3-6: real kernels, real batching, real parallelism |
+
+The repo's `cuda-h100` branch is the natural place for GPU work. Run `scripts/check_capacity.py` before any rented run.
+
+## How each week works
+
+1. **Read** (2-4 hours): the listed papers and docs.
+2. **Derive** (1-2 hours): the back-of-envelope math on paper, in the style of `docs/math/`.
+3. **Build or measure** (4-6 hours): the lab.
+4. **Write** (1 hour): a short journal entry (`new-journal-entry` skill) with the measured numbers.
+5. **Exit check**: you can answer the listed questions without notes.
+
+---
+
+## Phase 0. Foundations (Weeks 1-2): what inference actually costs
+
+### Week 1: The decode loop and the memory wall
+- Prefill vs decode: why one is compute-bound and the other memory-bandwidth-bound.
+- Autoregressive generation, sampling (greedy, temperature, top-k, top-p, min-p), stop conditions, logits processors.
+- The roofline model: arithmetic intensity (FLOPs per byte moved), ridge point, why batch size is the main lever on decode.
+- Latency vocabulary: TTFT (time to first token), TPOT/ITL (time per output token / inter-token latency), end-to-end latency, throughput (tokens/s per GPU, per dollar), goodput (throughput that meets the SLO).
+- **Derive:** per-token decode time lower bound = (weight bytes + KV bytes read) / memory bandwidth. Fill it in for `BASELINE_V2` and `SCALE_300M`.
+- **Lab:** profile `scripts/generate.py` on your machine. Plot tokens/s against batch size and prompt length. Mark where it flattens.
+- **Read:** Williams et al., *Roofline* (2009); the "Transformer Inference Arithmetic" and "How to Scale Your Model" write-ups; *Efficiently Scaling Transformer Inference* (Pope et al., 2022).
+- **Exit check:** why does batching 32 requests cost almost nothing extra in decode time per step, up to a point? What breaks that?
+
+### Week 2: Memory accounting
+- Weights, activations, KV cache, workspace, CUDA context. Where every byte goes.
+- KV cache size per token = 2 × layers × kv_heads × head_dim × bytes per element. Apply it to MHA, GQA and MLA, and see why GQA and MLA exist.
+- Dtypes: fp32, bf16, fp16, fp8, int8, int4; what each does to bandwidth and accuracy.
+- **Lab:** write `kv_budget.py` that, given a config and a GPU's memory, reports max concurrent sequences at a context length. Validate against a real run's OOM point.
+- **Read:** GQA (Ainslie et al., 2023); DeepSeek-V2 (MLA); your own journal entries on the KV cache.
+- **Exit check:** for your MoE, how much of GPU memory is weights vs KV at 32k context and 64 concurrent sequences? Which one limits you?
+
+---
+
+## Phase 1. Single-request speed (Weeks 3-5): make one stream fast
+
+### Week 3: Attention kernels
+- Why naive attention is memory-bound; IO-aware attention; tiling and online softmax.
+- FlashAttention 1/2/3, FlashDecoding (splitting over the KV length for decode), why `F.scaled_dot_product_attention` picks different backends.
+- **Lab:** implement tiled attention with online softmax in plain PyTorch, check against `forward_with_trace`, then in Triton.
+- **Read:** FlashAttention (Dao et al., 2022); FlashAttention-2; FlashAttention-3; *Online normalizer calculation for softmax* (Milakov and Gimelshein).
+- **Exit check:** where does FlashAttention save memory traffic, and does it reduce FLOPs?
+
+### Week 4: Quantization
+- Weight-only (AWQ, GPTQ) vs weight+activation (SmoothQuant, fp8); KV-cache quantization; calibration; outlier handling (LLM.int8()).
+- What speeds up (bandwidth-bound decode) and what does not (compute-bound prefill without fast low-precision kernels).
+- **Lab:** quantize one of your checkpoints to int8 and int4 weight-only. Measure perplexity and tokens/s. Report the quality-vs-speed table from your numbers.
+- **Read:** LLM.int8(); GPTQ; AWQ; SmoothQuant; the fp8 formats (E4M3, E5M2) docs.
+- **Exit check:** why does int4 weight-only help decode more than prefill?
+
+### Week 5: Kernels, graphs and the framework tax
+- Kernel fusion, CUDA graphs (removing launch overhead in decode), `torch.compile`, custom ops, Triton basics.
+- Reading a profiler trace: Nsight Systems, the PyTorch profiler. Finding gaps between kernels.
+- **Lab:** capture decode in a CUDA graph; measure launch overhead removed. Profile one MoE layer and find the router, dispatch and expert-GEMM time split.
+- **Read:** the Triton tutorials; PyTorch CUDA graphs docs; the GPU MODE lectures.
+- **Exit check:** at batch size 1, what fraction of a decode step is kernel launch overhead in your trace?
+
+---
+
+## Phase 2. The engine (Weeks 6-8): serve many requests on one GPU
+
+### Week 6: KV cache management and PagedAttention
+- Why contiguous per-sequence KV allocation wastes memory (internal and external fragmentation); block tables; paging.
+- Prefix caching: hashing blocks, radix trees (SGLang's RadixAttention), cache eviction (LRU variants).
+- **Lab:** replace `kv_cache.py`'s contiguous buffers with a block-table cache in a copy of the model. Test that outputs are bit-identical to the contiguous path (the repo's off-by-default convention).
+- **Read:** *Efficient Memory Management for LLM Serving with PagedAttention* (Kwon et al., 2023); SGLang (Zheng et al., 2023).
+- **Exit check:** with 16-token blocks, how much memory is wasted per sequence at worst?
+
+### Week 7: Continuous batching and scheduling
+- Static vs continuous (iteration-level) batching; the scheduler loop: waiting, running, swapped/preempted queues; admission control; preemption by recompute vs swap.
+- Chunked prefill: why long prefills starve decodes, and how mixing chunks into decode batches smooths TPOT.
+- Fairness, priorities, request cancellation, timeouts.
+- **Lab:** write a minimal engine: request queue, scheduler, one model step per iteration, streaming output. Drive it with a synthetic Poisson arrival load.
+- **Read:** Orca (Yu et al., OSDI 2022); Sarathi-Serve (Agrawal et al., 2024); the vLLM V1 architecture write-ups.
+- **Exit check:** draw the timeline of three requests arriving at different times under static vs continuous batching.
+
+### Week 8: Decoding algorithms that change the math
+- Speculative decoding: draft-and-verify, acceptance rate, why the output distribution is unchanged. Variants: separate draft model, Medusa heads, EAGLE/EAGLE-3, n-gram / prompt lookup.
+- Multi-token prediction heads (you already have `model/mtp.py`): reuse as a drafter.
+- Constrained decoding (grammar/JSON), structured output, logit bias.
+- **Lab:** add speculative decoding with your MTP head as the drafter. Measure acceptance rate and end-to-end speedup at several batch sizes. Find the batch size where it stops helping.
+- **Read:** Leviathan et al. (2022); Chen et al. (2023); Medusa; EAGLE / EAGLE-3.
+- **Exit check:** why does speculative decoding speed up less (or hurt) at high batch sizes?
+
+---
+
+## Phase 3. One engine in production shape (Weeks 9-10)
+
+### Week 9: Running real engines
+- vLLM and SGLang architecture tour: API server, tokenizer/detokenizer processes, engine core, scheduler, workers, model runner.
+- OpenAI-compatible API, streaming (SSE), request validation, LoRA serving, multi-modal inputs.
+- Configuration that matters: `max_num_seqs`, `max_num_batched_tokens`, GPU memory utilization, prefix caching, chunked prefill, quantization flags.
+- **Lab:** serve a checkpoint (an open model of comparable architecture, plus your own if you write a loader) in vLLM and SGLang. Compare against your Week 7 engine on the same load.
+- **Read:** vLLM and SGLang docs and design docs; TensorRT-LLM overview and where it fits (compiled engines, NVIDIA-specific).
+- **Exit check:** which knob do you turn first when TTFT is high? When TPOT is high? When you OOM under load?
+
+### Week 10: Benchmarking honestly
+- Open-loop vs closed-loop load; arrival processes; realistic prompt/output length distributions; shared-prefix workloads; warmup; percentiles (p50/p95/p99), not means.
+- Goodput under an SLO; throughput-latency curves (the "knee"); cost per million tokens.
+- Tools: `vllm bench serve`, GuideLLM, custom Locust/k6 scripts.
+- **Lab:** produce a throughput-vs-p99-latency curve for one engine, one model, one GPU. Record exact versions, flags, hardware, and the workload file.
+- **Exit check:** why is average latency a misleading headline number? What would make your benchmark not apples-to-apples?
+
+---
+
+## Phase 4. Scaling one model across GPUs (Weeks 11-13)
+
+### Week 11: Parallelism for dense models
+- Tensor parallelism (Megatron column/row splits, two all-reduces per layer), pipeline parallelism (bubbles, micro-batching), data parallelism, sequence/context parallelism for long prompts.
+- Interconnects: NVLink vs PCIe vs InfiniBand/RoCE; collective costs (all-reduce, all-gather, all-to-all); NCCL.
+- **Derive:** time of an all-reduce for a given message size and bandwidth; when TP stops paying off.
+- **Lab:** run a model with TP=1,2,4 (and 8 if available). Plot latency and throughput per GPU.
+- **Read:** Megatron-LM; *Efficiently Scaling Transformer Inference*; NCCL docs.
+- **Exit check:** why is TP kept inside one NVLink domain?
+
+### Week 12: Serving MoE models
+- Expert parallelism (EP) vs tensor parallelism for experts; all-to-all dispatch and combine; token imbalance and straggler experts; expert-parallel load balancing (EPLB), replicating hot experts.
+- Why the current large-scale recipe pairs data-parallel attention with expert-parallel MoE layers ("wide EP"), and why decode is the stage that wants it.
+- Kernels: grouped GEMM, fused MoE, DeepEP-style all-to-all kernels.
+- **Lab (local):** use `MoELayer` and your trace tooling to measure expert load imbalance on real text at several batch sizes. Compute how much slower a step is when the busiest expert sets the pace.
+- **Lab (GPU):** serve an open MoE model with EP on and off in vLLM or SGLang; compare.
+- **Read:** DeepSeek-V3 technical report (inference deployment section); the SGLang large-scale EP post (96 H100); the vLLM large-scale-serving post; Mixtral, DeepSeekMoE.
+- **Exit check:** at batch size 1, how many experts' weights are read per layer per token, and what does that do to the "MoE is cheap at inference" claim?
+
+### Week 13: Disaggregated serving and KV transfer
+- Prefill and decode have different bottlenecks, so run them on separate pools: independent scaling, no interference, tuned parallelism per phase. The cost is moving the KV cache between them.
+- KV transfer fabrics and libraries (NIXL, Mooncake), KV cache offload to CPU/NVMe (LMCache), cache-aware routing.
+- When disaggregation does not pay: short prompts, low load, slow interconnects.
+- **Lab:** with 2 GPUs (or 2 nodes), run colocated vs disaggregated on the same workload. Report TTFT, TPOT, goodput.
+- **Read:** DistServe (Zhong et al., OSDI 2024); Splitwise (Patel et al., 2024); Mooncake (Qin et al., 2024); the vLLM and SGLang disaggregation docs.
+- **Exit check:** write the inequality that says when moving KV is cheaper than recomputing it.
+
+---
+
+## Phase 5. Production serving to thousands of users (Weeks 14-16)
+
+### Week 14: The serving system around the engine
+- Topology: gateway / load balancer, router (KV-cache-aware and prefix-aware routing), engine replicas, autoscaler, model registry/storage, observability.
+- Kubernetes patterns: GPU scheduling, node pools, topology-aware placement, readiness vs liveness for a model that takes minutes to load, rolling updates without dropping streams. Reference stacks to study: NVIDIA Dynamo, llm-d, KServe, Ray Serve, vLLM production-stack.
+- Cold start: weight loading (safetensors, GPU Direct, model caching on local NVMe), CUDA graph capture time, warmup.
+- Multi-tenancy: per-tenant rate limits, quotas, priority classes, noisy-neighbour isolation; multi-LoRA.
+- **Lab:** deploy one engine behind a router on Kubernetes (a managed GPU cluster or small rented one). Two replicas, readiness probes, a rolling update under load.
+- **Exit check:** what happens to in-flight streaming requests when a replica is killed? When it is drained?
+
+### Week 15: Capacity, cost, reliability
+- Capacity planning from measured curves: tokens/s per GPU at the SLO → GPUs needed for N concurrent users and a given request mix. Do the arithmetic for "thousands of users" explicitly, from your own Week 10 numbers.
+- Autoscaling signals: queue depth, KV cache utilization, running requests, not CPU.
+- Overload behaviour: load shedding, 429s with `Retry-After`, bounded queues, backpressure to clients, timeouts, retries with jitter, hedging.
+- Observability: Prometheus metrics from the engine (TTFT/TPOT histograms, queue time, cache hit rate, preemptions), distributed tracing, per-request logs, GPU health (DCGM, XID errors, ECC).
+- Failure modes: OOM under long-context bursts, GPU falling off the bus, NCCL hangs, stuck requests, memory leaks over days.
+- Cost levers: quantization, prefix caching, spot capacity for batch/offline traffic, batch API, right-sizing the GPU (memory-bandwidth-per-dollar for decode).
+- **Lab:** load-test your deployment, kill a replica mid-test, overload it deliberately, and write a runbook with the dashboards and alerts you would want.
+- **Exit check:** given a measured p99 TPOT curve, how many GPUs for 5,000 concurrent streams, and what do you do at 2x that?
+
+### Week 16: Capstone
+Serve your own MoE (or an open MoE of similar architecture) end to end:
+1. A model loader and checkpoint-to-engine path.
+2. Engine with paged KV, continuous batching, chunked prefill, prefix caching, and speculative decoding via MTP.
+3. Containerized deployment, router, autoscaling on a real signal, dashboards.
+4. A benchmark report: workload definition, hardware and versions, throughput-vs-latency curves, cost per million tokens, load test at your target concurrency, failure-injection results.
+5. A write-up in `journey_of_a_model/` with every number sourced from a real run, and an honest list of what you did not measure.
+
+---
+
+## Reading list at a glance
+
+**Foundations:** Roofline (Williams 2009) · Pope et al. 2022 · How to Scale Your Model
+**Attention and memory:** FlashAttention 1/2/3 · GQA · DeepSeek-V2 (MLA) · PagedAttention · SGLang/RadixAttention
+**Scheduling:** Orca · Sarathi-Serve
+**Decoding:** Leviathan 2022 · Chen 2023 · Medusa · EAGLE / EAGLE-3
+**Quantization:** LLM.int8() · GPTQ · AWQ · SmoothQuant
+**Distributed:** Megatron-LM · DeepSeek-V3 · DeepSeekMoE · Mixtral
+**Disaggregation:** DistServe · Splitwise · Mooncake
+**Engines and platforms:** vLLM · SGLang · TensorRT-LLM · NVIDIA Dynamo · llm-d · KServe · llama.cpp (the local-hardware reference)
+
+## Courses and seminars worth skimming alongside
+
+- Jonas Geiping's *LLM Inference Optimization* seminar (Tübingen): reading list on speculative decoding, KV cache and PagedAttention.
+- Stanford CS349D: research seminar on the systems behind AI inference at scale.
+- DeepLearning.AI, *Fast and Efficient LLM Inference with vLLM*: short course.
+
+## Sources used to update this syllabus (searched 2026-11-21)
+
+- [Prefill-Decode Disaggregation on GPU Cloud (2026 guide)](https://www.spheron.network/blog/prefill-decode-disaggregation-gpu-cloud/)
+- [SGLang vs vLLM (2026)](https://www.morphllm.com/comparisons/sglang-vs-vllm)
+- [EPD Disaggregation in SGLang (LMSYS, Jan 2026)](https://www.lmsys.org/blog/2026-01-12-epd/)
+- [vLLM Large Scale Serving: DeepSeek with Wide-EP](https://vllm.ai/blog/2025-12-17-large-scale-serving)
+- [Scaling DeepSeek-style MoEs with vLLM and llm-d using Wide-EP (Red Hat)](https://developers.redhat.com/articles/2025/09/08/scaling-deepseek-style-moes-vllm-and-llm-d-using-wide-ep)
+- [Deploying DeepSeek with PD Disaggregation and Large-Scale EP on 96 H100 GPUs (LMSYS)](https://lmsys.org/blog/2025-05-05-large-scale-ep/)
+- [LLM Inference Optimization seminar (Geiping)](https://jonasgeiping.github.io//teaching/llm-inference-seminar)
+- [Stanford CS349D](https://web.stanford.edu/class/cs349d/index.html)
+- [Fast and Efficient LLM Inference with vLLM (DeepLearning.AI)](https://www.deeplearning.ai/short-courses/fast-and-efficient-llm-inference-with-vllm/)
+
+Paper citations above are from memory of the literature, not from these pages. Verify titles, venues and years when you open each one.
