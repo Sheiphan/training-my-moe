@@ -103,13 +103,6 @@ def test_check_fits_rejects_a_pool_smaller_than_one_sequence():
 # ledger and adds a reachability test in the style of `test_train_script.py`.
 # ---------------------------------------------------------------------------
 ENGINE_FIELD_OWNER = {
-    "block_size": "task 9",
-    "num_blocks": "task 9",
-    "max_num_seqs": "task 10",
-    "max_num_batched_tokens": "task 10",
-    "preemption": "task 10",
-    "block_headroom": "task 10",
-    "max_queue": "task 10",
     "chunked_prefill": "task 11",
     "prefill_chunk_tokens": "task 11",
     "prefix_caching": "task 12",
@@ -129,11 +122,28 @@ SERVE_FIELD_OWNER = {
 }
 
 
+# Fields a script already exposes: the reachability test below reads them from the parser itself, so a new
+# `EngineConfig` field that `scripts/bench_engine.py` forgets to expose fails there.
+WIRED_BY_BENCH_ENGINE = {"block_size", "num_blocks", "max_num_seqs", "max_num_batched_tokens", "preemption", "block_headroom",
+                         "max_queue"}
+
+
+def test_the_fields_tasks_9_and_10_own_are_reachable_from_bench_engine():
+    from scripts.bench_engine import build_parser, engine_config
+
+    dests = {a.dest for a in build_parser()._actions}
+    assert WIRED_BY_BENCH_ENGINE <= dests, sorted(WIRED_BY_BENCH_ENGINE - dests)
+    args = build_parser().parse_args(["--checkpoint", "x", "--block-size", "8", "--num-blocks", "99", "--max-num-seqs", "3",
+                                      "--max-num-batched-tokens", "4096", "--block-headroom", "2", "--max-queue", "7"])
+    cfg = engine_config(args)
+    assert (cfg.block_size, cfg.num_blocks, cfg.max_num_seqs, cfg.max_num_batched_tokens, cfg.block_headroom, cfg.max_queue) == (8, 99, 3, 4096, 2, 7)
+
+
 def test_every_engine_field_has_an_owning_task():
     fields = {f.name for f in dataclasses.fields(EngineConfig)}
-    assert fields == set(ENGINE_FIELD_OWNER), (
+    assert fields == set(ENGINE_FIELD_OWNER) | WIRED_BY_BENCH_ENGINE, (
         "EngineConfig fields and the wiring ledger disagree. Missing from the "
-        f"ledger: {sorted(fields - set(ENGINE_FIELD_OWNER))}; stale in the "
+        f"ledger: {sorted(fields - set(ENGINE_FIELD_OWNER) - WIRED_BY_BENCH_ENGINE)}; stale in the "
         f"ledger: {sorted(set(ENGINE_FIELD_OWNER) - fields)}"
     )
 

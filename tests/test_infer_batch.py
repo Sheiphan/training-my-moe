@@ -29,7 +29,9 @@ PROMPTS = ["the quick", "a", "hello world and", "xyz", "jumps over the lazy dog"
 
 
 def model_for(name="gqa_rope", **kw):
-    cfg = {**golden.BASE, "vocab_size": TOK.vocab_size, **golden.VARIANTS[name], **kw}
+    # init_std 0.6, not the default ~2e-5: at the default a tiny model's logits are nearly flat, so greedy tokens barely depend on
+    # the context and an oracle test passes even when attention hides a token (found by planting that bug; math doc 055).
+    cfg = {**golden.BASE, "vocab_size": TOK.vocab_size, **golden.VARIANTS[name], "init_std": 0.6, **kw}
     torch.manual_seed(0)
     return QwenMoEModel(ModelConfig(**cfg)).eval()
 

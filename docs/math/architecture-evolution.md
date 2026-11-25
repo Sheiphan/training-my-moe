@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-054). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-055). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -65,6 +65,7 @@ flowchart TB
     REAL["Real model: dense Qwen3-1.7B via hf_import"]
     BATCHGEN["Batched generation: slots, padding waste, roofline check"]
     PAGED["Paged KV cache: blocks, block tables, gather"]
+    ENGINE["Continuous-batching engine: scheduler, preemption"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -151,6 +152,9 @@ flowchart TB
   BATCHGEN -.->|same batch, paged storage| PAGED
   KVC -.->|same protocol, same K/V| PAGED
   BUDGET -.->|bytes it reserves| PAGED
+  PAGED -.->|one block table per request| ENGINE
+  BATCHGEN -.->|static -> continuous| ENGINE
+  PADMASK -.->|ragged decode rows| ENGINE
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -162,7 +166,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
   class STREAM,SAMPLER,ROOF hardware
-  class BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED inference
+  class BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -226,6 +230,7 @@ flowchart TB
 | Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../journey_of_a_model/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:196`](../../qwenmoe/infer/hf_import.py#L196) |
 | Batched generation: slots, padding waste, roofline check | [053 · Part 1 — Slots: what a left-padded batch computes...](053-batched-generation.md#part-1--slots-what-a-left-padded-batch-computes-hand-then-the-real-code) | [journal 053](../../journey_of_a_model/053-batched-generation.md) | [`qwenmoe/infer/batch.py:60`](../../qwenmoe/infer/batch.py#L60) |
 | Paged KV cache: blocks, block tables, gather | [054 · Part 1 — Internal fragmentation: at most b-1 slot...](054-paged-kv-cache.md#part-1--internal-fragmentation-at-most-b-1-slots-per-sequence-hand) | [journal 054](../../journey_of_a_model/054-paged-kv-cache.md) | [`qwenmoe/infer/paged_cache.py:38`](../../qwenmoe/infer/paged_cache.py#L38) |
+| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:100`](../../qwenmoe/infer/engine.py#L100) |
 
 ## Timeline
 

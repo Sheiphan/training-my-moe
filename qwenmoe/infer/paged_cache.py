@@ -196,7 +196,18 @@ class PagedBatch:
     def max_length(self) -> int:
         return max(t.length for t in self.tables)
 
-    def begin_step(self, new_len: int, counts: list[int] | None = None) -> None:
+    def rebind(self, tables: list[BlockTable]) -> None:
+        """Point the batch at a different set of sequences (the engine's running set changes every iteration).
+        The per-layer storage is untouched; only which block tables the next step reads and writes changes."""
+        if self._step is not None:
+            raise RuntimeError("cannot rebind while a step is in flight")
+        if not tables or any(t.pool is not self.pool for t in tables):
+            raise ValueError("rebind needs at least one table, all from this batch's pool")
+        self.tables = list(tables)
+
+    def begin_step(self, new_len: int, counts: list[int] | None = None, extend: bool = True) -> None:
+        """`extend=False`: the tables already hold the new tokens (a scheduler reserved their blocks when it
+        planned the iteration), so write into their last `counts[b]` positions instead of extending."""
         if self._step is not None:
             raise RuntimeError("the previous step was not consumed by every layer")
         counts = [new_len] * self.n_rows if counts is None else list(counts)
@@ -204,7 +215,7 @@ class PagedBatch:
             raise ValueError(f"counts must be {self.n_rows} values in 0..{new_len}, got {counts}")
         src, dst = [], []
         for b, (table, c) in enumerate(zip(self.tables, counts)):
-            dst += table.extend(c)
+            dst += table.extend(c) if extend else [table.slot(p) for p in range(table.length - c, table.length)]
             src += [b * new_len + new_len - c + j for j in range(c)]
         # Everything below is built on the CPU from python ints and moved in two transfers: the first version
         # built these on the device and read `lengths.max()` back, which cost ~0.8 ms of host work per step (math doc 054).

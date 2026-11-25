@@ -179,7 +179,7 @@
     by hand, block-table indexing.
   - Syllabus week 6. _Requirements: 3_
 
-- [ ] 10. Continuous-batching engine
+- [x] 10. Continuous-batching engine
   - `qwenmoe/infer/request.py`, `scheduler.py`, `engine.py` per design.md:
     states, admission against `max_num_seqs`, `max_num_batched_tokens` and
     block headroom, FCFS within priority, preemption by recompute,
