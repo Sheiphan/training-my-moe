@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>QwenMoE — Step 13: Per-request sampling and streaming</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/course.css">
+</head><body>
+<nav class="topbar" aria-label="Course"><div class="wrap"><a href="../index.html">All pages</a><a href="index.html">Course home</a><span class="dots" role="list"><a class="done" href="01-what-inference-engineering-is.html" title="What inference engineering is">1</a><a class="done" href="02-kv-budget-and-roofline.html" title="The KV budget and the decode roofline">2</a><a class="done" href="03-benchmark-harness-and-baseline.html" title="The benchmark harness and the baseline">3</a><a class="done" href="04-where-a-decode-step-goes.html" title="Where a decode step goes">4</a><a class="done" href="05-positions-and-padding-masks.html" title="Positions and padding masks">5</a><a class="done" href="06-moe-routing-ignores-padding.html" title="MoE routing ignores padding">6</a><a class="done" href="07-a-real-model-through-the-same-engine.html" title="A real model through the same engine">7</a><a class="done" href="08-batched-generation.html" title="Batched generation">8</a><a class="done" href="09-paged-kv-cache.html" title="The paged KV cache">9</a><a class="done" href="10-continuous-batching-engine.html" title="The continuous-batching engine">10</a><a class="done" href="11-chunked-prefill.html" title="Chunked prefill">11</a><a class="done" href="12-prefix-caching.html" title="Prefix caching">12</a><a class="done" href="13-sampling-and-streaming.html" title="Per-request sampling and streaming" aria-current="page">13</a></span></div></nav>
+<main class="wrap">
+<header class="lesson-head">
+<p class="eyebrow"><a href="index.html">Inference course</a> &middot; Step 13 of 13 &middot; Phase 3 · Serve requests</p>
+<h1>Per-request sampling and streaming</h1>
+<p class="lede">A real API promises that a request with a seed gives the same tokens whatever else is in the batch, and that text arrives incrementally and stops at a string the client chose. What does each promise take?</p>
+<div class="chips"><span class="chip">task <b>13</b></span><span class="chip">journal <b>058</b></span><span class="chip">2026-11-26</span><span class="chip"><b>1169</b> tests pass after this step</span></div>
+</header>
+<section class="sec"><h2>The idea: a request's own random stream</h2>
+<p>With one global generator, request X's <i>k</i>-th sampled token uses whichever number is next, which depends on how many tokens its batch-mates sampled before it. A <b>seeded request owns a generator and draws exactly one uniform number per sampled token</b>. The token is then the first id whose cumulative probability exceeds that number (<b>inverse-CDF sampling</b>): a function of X's own numbers and logits, and of nothing else.</p>
+<div class="widget" data-widget="draw" data-title="Inverse-CDF sampling: one uniform number picks one id"></div>
+</section>
+<section class="sec"><h2>The idea: text from tokens</h2>
+<p>A byte-level BPE token is a run of UTF-8 <i>bytes</i>, and a character can be up to four of them. A token can end in the middle of one: decoded alone it gives U+FFFD, the replacement character, which a client can never repair. The <b>incremental detokenizer</b> keeps unfinished bytes and shows a character only when its last byte arrives.</p>
+<p>And a <b>stop string</b> can span tokens: when <code>ST</code> arrives it <i>might</i> become <code>STOP</code>, and a stream cannot take back what it has shown. The filter <b>holds back the longest suffix that could still begin a stop string</b>, at most <code>len(stop) − 1</code> characters. With several stop strings the rule is <i>the match that ends first</i>: the only rule whose result does not depend on where the model's tokens happened to fall.</p>
+</section>
+
+<div class="widget" data-title="Try it: a token that ends inside a character" style="gap:12px">
+  <h3>Try it: a token can end inside a character</h3>
+  <div class="controls" style="grid-template-columns:2fr 1fr">
+    <label><span>Text</span><input id="utf-text" type="text" value="5&euro;! caf&eacute; &#x65E5;&#x672C; &#x1F60A;" autocomplete="off" spellcheck="false"></label>
+    <label><span>Bytes per token</span><select id="utf-size"><option value="1" selected>1 (one token per byte)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+  </div>
+  <div class="tablewrap"><table><thead><tr><th>#</th><th>token's bytes</th><th>decoded alone</th><th>incremental stream shows</th></tr></thead><tbody id="utf-rows"></tbody></table></div>
+  <div class="legend"><span><i style="background:var(--bad-bg)"></i>token broken on its own</span><span><i style="background:var(--held)"></i>nothing shown yet (waiting for the rest of the character)</span></div>
+  <div class="outs"><div class="box2"><h4>Server that decodes each token alone</h4><div class="o" id="utf-naive"></div></div><div class="box2"><h4>Incremental detokenizer</h4><div class="o" id="utf-stream"></div></div></div>
+  <p class="status" id="utf-summary" aria-live="polite"></p>
+</div>
+<div class="widget" data-title="Try it: a stop string that spans tokens" style="gap:12px">
+  <h3>Try it: a stop string can span tokens</h3>
+  <div class="row-btns" role="group" aria-label="Examples">
+    <button class="alt" data-preset="stop">STOP across three pieces</button><button class="alt" data-preset="notstop">a prefix that is not a stop</button><button class="alt" data-preset="overlap">overlap: aab in aaab</button>
+    <button class="alt" data-preset="endfirst">two strings: the match that ends first</button><button class="alt" data-preset="chat">a chat turn marker</button>
+  </div>
+  <div class="controls" style="grid-template-columns:1fr 2fr">
+    <label><span>Stop strings (one per line)</span><textarea id="stops" spellcheck="false">STOP</textarea></label>
+    <label><span>Pieces, separated by <code>|</code></span><input id="pieces" type="text" value="ab ST|O|P and more" autocomplete="off" spellcheck="false"></label>
+  </div>
+  <p class="note">Write <code>\n</code> for a newline, <code>\t</code> for a tab and <code>\\</code> for a backslash.</p>
+  <p class="status" id="stop-error" style="color:var(--bad)"></p>
+  <div class="tablewrap"><table><thead><tr><th>#</th><th>fed</th><th>held + fed</th><th>shown now</th><th>held back</th><th>stopped?</th></tr></thead><tbody id="stop-rows"></tbody></table></div>
+  <div class="legend"><span><i style="background:var(--held)"></i>held back: might still become a stop string</span></div>
+  <div class="outs"><div class="box2"><h4>Shown in total</h4><div class="o" id="stop-total"></div></div><div class="box2"><h4>The text cut at the first stop (the rule, one character at a time)</h4><div class="o" id="stop-ref"></div></div></div>
+  <p class="status"><strong id="stop-check" aria-live="polite"></strong> <span id="stop-matched"></span> <span class="note" id="stop-bound"></span></p>
+  <div class="row-btns"><button id="every-btn" type="button">Try every way of cutting this text</button><span class="status" id="every" aria-live="polite"></span></div>
+</div>
+
+<section class="sec"><h2>What was measured</h2>
+<p><span class="tag measured">MEASURED</span> <b>The boundary problem is a property of the tokenizer.</b> On 300,000 characters of English no token on either model is broken alone. On five short non-English strings:</p>
+<div class="tablewrap"><table><thead><tr><th></th><th class="num">tokens</th><th class="num">broken alone</th></tr></thead><tbody><tr><td>our model (4,097-token vocabulary, trained on ASCII-folded text)</td><td class="num">148</td><td class="num"><b>102 (68.9%)</b></td></tr><tr><td>Qwen3-1.7B (151,669 tokens, multilingual)</td><td class="num">58</td><td class="num">4 (6.9%)</td></tr></tbody></table></div>
+<p>Our vocabulary never merged a multi-byte character, so each CJK character is three tokens, all broken alone. The incremental stream gives the original text in all twelve cases.</p>
+<p><span class="tag measured">MEASURED</span> <b>A seeded request is the same alone, in a batch of four with other settings, and from <code>generate()</code></b>: ours 20 requests, Qwen3 12, all identical: <b>768 sampled tokens per condition, no divergence</b> (by the rule of three, a flip rate of at most about 0.4%, not zero).</p>
+<p><span class="tag measured">MEASURED</span> <b>Hold-back is cheap.</b> A one-character stop string holds back nothing. For a 5-character one the stream withheld text after at most 10.6% of tokens, never more than 3 characters; in every run the streamed text equals the full text cut at the first stop.</p>
+<p><span class="tag measured">MEASURED</span> <b>Sampled rows are not free</b>: eight sampled rows cost 3.6 ms more than a greedy batch on ours (5.1% of its B=8 step) and 12.2 ms more on Qwen3 (11.6% of its step), mostly top-p sorting 152k logits per row.</p>
+<p class="measured-note">journal 058 and math doc 058, one loaded laptop; counts do not depend on timing, the cost figures carry ±20% drift.</p>
+</section>
+<section class="sec"><h2>What went wrong</h2>
+<ol class="wrong"><li><b>My first seeded sampler cost more where it matters.</b> A CPU generator plus <code>torch.multinomial</code> copied the probabilities to the CPU: dearer at Qwen3's 152k vocabulary (1.87 against 1.27 ms per row) and <i>cheaper on our 4k vocabulary</i> (0.22 against 0.38). The replacement is a choice for large vocabularies, not a free win.</li><li><b>Two assertions in my first test draft could not fail</b> (<code>... or True</code>), found re-reading the file.</li><li><b>"The first stop" has two meanings.</b> Defined as the earliest <i>start</i>, the result depends on how the text was cut. The rule became "ends first", checked on 1,679,620 cases.</li><li><b>Browser testing found a real bug in the stop-string explorer:</b> a single-line input silently strips newlines, so the chat-marker example ran on the wrong text; the fields now take <code>\n</code>.</li></ol>
+</section>
+<section class="sec"><h2>Check yourself</h2><details class="qa"><summary>Why a generator per request instead of reseeding the global one?</summary><p>The global generator is shared by every row of every iteration; reseeding it per request would reset it in the middle of someone else's draws.</p></details><details class="qa"><summary>Why does a request keep the token that completed a stop string?</summary><p>The model had to compute it to learn that the text matched, and the ids are what the model produced. The stream hides the text, not the fact.</p></details><details class="qa"><summary>Why does the boundary problem barely show on Qwen3?</summary><p>Its tokenizer was trained on multilingual text and merged most multi-byte characters. A server tested only on English, or only on Qwen3, would never see the bug.</p></details></section>
+<section class="sec"><h2>Go deeper</h2><div class="deeper"><a href="../../journey_of_a_model/inference-engineering/058-sampling-and-streaming.md"><b>Journal 058</b>The story: decisions, results, what went wrong<span>journey_of_a_model/inference-engineering/058-sampling-and-streaming.md</span></a><a href="../../docs/math/inference-engineering/058-sampling-and-streaming.md"><b>Math doc 058</b>Every number derived by hand<span>docs/math/inference-engineering/058-sampling-and-streaming.md</span></a><a href="../../docs/math/inference-engineering/verify_058_sampling_and_streaming.py"><b>Verify script</b>Asserts every number in the math doc<span>docs/math/inference-engineering/verify_058_sampling_and_streaming.py</span></a><a href="../../qwenmoe/infer/streaming.py"><b>Code</b>IncrementalDetokenizer, StopStringFilter, TokenStream, AsyncEngine<span>qwenmoe/infer/streaming.py</span></a><a href="../../qwenmoe/model/generate.py"><b>Code</b>draw_from_cdf, _sample_next(generator=)<span>qwenmoe/model/generate.py</span></a><a href="../../scripts/bench_streaming.py"><b>Code</b>the four measurements<span>scripts/bench_streaming.py</span></a></div></section>
+<nav class="pager" aria-label="Previous and next step"><a href="12-prefix-caching.html"><small>&larr; Step 12</small><b>Prefix caching</b></a><a class="next" href="index.html"><small>Course &rarr;</small><b>Back to the timeline</b></a></nav>
+</main>
+<script src="js/presets.js"></script><script src="js/course-logic.js"></script><script src="js/streaming.js"></script><script src="js/course-ui.js"></script><script src="js/streaming-ui.js"></script>
+</body></html>

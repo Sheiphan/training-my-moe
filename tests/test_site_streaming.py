@@ -1,4 +1,4 @@
-"""`site/streaming/js/streaming.js` is a port of `qwenmoe/infer/streaming.py`, and the page teaches from the port.
+"""`site/inference/js/streaming.js` is a port of `qwenmoe/infer/streaming.py`, and the page teaches from the port.
 This replays the real Python filter and detokenizer on many cases through Node and compares every step, so the page
 cannot drift from the code it explains (inference spec task 13). Skipped when Node is not installed."""
 import itertools
@@ -13,7 +13,7 @@ import pytest
 from qwenmoe.infer.streaming import IncrementalDetokenizer, StopStringFilter, reference_truncate
 from qwenmoe.tokenizer.bpe import ByteBPETokenizer
 
-JS = Path(__file__).resolve().parents[1] / "site" / "streaming" / "js" / "streaming.js"
+JS = Path(__file__).resolve().parents[1] / "site" / "inference" / "js" / "streaming.js"
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
 
 DRIVER = r"""

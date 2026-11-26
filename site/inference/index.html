@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>QwenMoE — Inference engineering, one step at a time</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/course.css">
+</head><body>
+<nav class="topbar" aria-label="Course"><div class="wrap"><a href="../index.html">All pages</a><a href="index.html" aria-current="page">Course home</a><span class="dots" role="list"><a class="done" href="01-what-inference-engineering-is.html" title="What inference engineering is">1</a><a class="done" href="02-kv-budget-and-roofline.html" title="The KV budget and the decode roofline">2</a><a class="done" href="03-benchmark-harness-and-baseline.html" title="The benchmark harness and the baseline">3</a><a class="done" href="04-where-a-decode-step-goes.html" title="Where a decode step goes">4</a><a class="done" href="05-positions-and-padding-masks.html" title="Positions and padding masks">5</a><a class="done" href="06-moe-routing-ignores-padding.html" title="MoE routing ignores padding">6</a><a class="done" href="07-a-real-model-through-the-same-engine.html" title="A real model through the same engine">7</a><a class="done" href="08-batched-generation.html" title="Batched generation">8</a><a class="done" href="09-paged-kv-cache.html" title="The paged KV cache">9</a><a class="done" href="10-continuous-batching-engine.html" title="The continuous-batching engine">10</a><a class="done" href="11-chunked-prefill.html" title="Chunked prefill">11</a><a class="done" href="12-prefix-caching.html" title="Prefix caching">12</a><a class="done" href="13-sampling-and-streaming.html" title="Per-request sampling and streaming">13</a></span></div></nav>
+<main class="wrap">
+<header class="hero">
+<p class="eyebrow"><a href="../index.html">All pages</a> &middot; Inference course</p>
+<h1>Inference engineering, one step at a time</h1>
+<p class="lede">A course built from what was actually done: 13 steps that take a from-scratch Mixture-of-Experts model from "decode one prompt" to an engine that batches, pages its memory,
+schedules requests, shares prefixes and streams text. Each step is one page with the idea, a calculator you can play with, the real measurements (on one laptop, with their limits), what went wrong, and a few questions to check yourself.</p>
+<div class="chips"><span class="chip"><b>13</b> steps done</span><span class="chip"><b>11</b> to come</span><span class="chip">every number computed or traced to a script</span></div>
+<p class="eyebrow" style="margin-top:6px">Passing tests after each step</p><svg class="spark" viewBox="0 0 560 120" role="img" aria-label="Number of passing tests after each step, from 565 to 1169"><polyline points="22.0,61.3 65.0,57.3 108.0,53.3 151.0,53.3 194.0,50.7 237.0,49.6 280.0,44.2 323.0,44.0 366.0,39.7 409.0,36.1 452.0,33.2 495.0,30.0 538.0,22.0" fill="none" stroke="#1F4E8C" stroke-width="2"/><circle cx="22.0" cy="61.3" r="3.5" fill="#1E2430"/><circle cx="65.0" cy="57.3" r="3.5" fill="#1E2430"/><circle cx="108.0" cy="53.3" r="3.5" fill="#1E2430"/><circle cx="151.0" cy="53.3" r="3.5" fill="#1E2430"/><circle cx="194.0" cy="50.7" r="3.5" fill="#1E2430"/><circle cx="237.0" cy="49.6" r="3.5" fill="#1E2430"/><circle cx="280.0" cy="44.2" r="3.5" fill="#1E2430"/><circle cx="323.0" cy="44.0" r="3.5" fill="#1E2430"/><circle cx="366.0" cy="39.7" r="3.5" fill="#1E2430"/><circle cx="409.0" cy="36.1" r="3.5" fill="#1E2430"/><circle cx="452.0" cy="33.2" r="3.5" fill="#1E2430"/><circle cx="495.0" cy="30.0" r="3.5" fill="#1E2430"/><circle cx="538.0" cy="22.0" r="3.5" fill="#1E2430"/><text x="22.0" y="53.3" font-size="11" font-family="IBM Plex Mono,monospace" fill="#555B66">565</text><text x="538.0" y="14.0" font-size="11" text-anchor="end" font-family="IBM Plex Mono,monospace" fill="#555B66">1169</text></svg>
+</header>
+<section class="sec"><h2>How to use it</h2><ul>
+<li><b>In order.</b> Each step builds on the one before. The timeline below is the order the work was done in.</li>
+<li><b>Play with the calculator</b> on each page. The arithmetic behind every one is the same code the repo runs, and a test replays the real Python against it.</li>
+<li><b>Read the "what went wrong" list.</b> It is where most of the learning is: a wrong prediction, a test that could not fail, a design that was replaced.</li>
+<li><b>Go deeper</b> from any page to the journal entry (the story), the math doc (every number by hand) and the verify script (which asserts them).</li></ul></section>
+<section class="sec" aria-labelledby="tl-h"><h2 id="tl-h">The timeline</h2>
+<ol class="timeline">
+<li class="tl-phase" style="color:var(--p0)">Phase 0 · Measure first <span style="font-weight:400;text-transform:none;letter-spacing:0"> &middot; what decode costs, before building anything</span></li>
+<li class="tl-item" data-n="1"><a class="tl-card" style="--c:var(--p0)" href="01-what-inference-engineering-is.html">
+<div class="meta"><span>task 1</span><span>journal 046</span><span>2026-11-25</span><span>565 tests</span></div>
+<div class="head"><h3>What inference engineering is</h3></div><p>Open a new spec and a new branch, add two config dataclasses whose every field is inert, and change nothing that exists.</p><span class="try">Try: read every engine setting and its default &rarr;</span></a></li>
+<li class="tl-item" data-n="2"><a class="tl-card" style="--c:var(--p0)" href="02-kv-budget-and-roofline.html">
+<div class="meta"><span>task 2</span><span>journal 047</span><span>2026-11-25</span><span>626 tests</span></div>
+<div class="head"><h3>The KV budget and the decode roofline</h3></div><p>Decode is bandwidth-bound by a wide margin: our step has a 6.35 ms floor against 0.038 ms of arithmetic (167× slack), and batching amortizes the weights but never the KV cache.</p><span class="try">Try: change the batch, context and model; see where the step becomes compute-bound &rarr;</span></a></li>
+<li class="tl-item" data-n="3"><a class="tl-card" style="--c:var(--p0)" href="03-benchmark-harness-and-baseline.html">
+<div class="meta"><span>task 3</span><span>journal 048</span><span>2026-11-25</span><span>687 tests</span></div>
+<div class="head"><h3>The benchmark harness and the baseline</h3></div><p>Open loop changes the answer: the same request has a 60.6 ms TTFT closed-loop and a 3.73 s p99 under Poisson arrivals at 55% load, 61× larger, with the work per request unchanged.</p><span class="try">Try: paste latencies for percentiles; feed a queue arrivals and watch the wait grow &rarr;</span></a></li>
+<li class="tl-item" data-n="&#10003;"><div class="tl-card" style="--c:var(--rule)"><p><b>Task 4</b> was a checkpoint (tests green, docs indexed, every verify script passing): no new idea, so no page.</p></div></li>
+<li class="tl-item" data-n="4"><a class="tl-card" style="--c:var(--p0)" href="04-where-a-decode-step-goes.html">
+<div class="meta"><span>task 5</span><span>journal 049</span><span>2026-11-25</span><span>687 tests</span></div>
+<div class="head"><h3>Where a decode step goes</h3></div><p>The model makes 60 host-device syncs per step, about 38% of it. The host, not the memory, sets the pace: bandwidth was never the limit at batch 1.</p><span class="try">Try: remove the syncs, or make an operator cheaper, and see what the step becomes &rarr;</span></a></li>
+<li class="tl-phase" style="color:var(--p1)">Phase 1 · Make the model batch-safe <span style="font-weight:400;text-transform:none;letter-spacing:0"> &middot; padding, positions and a real model to test on</span></li>
+<li class="tl-item" data-n="5"><a class="tl-card" style="--c:var(--p1)" href="05-positions-and-padding-masks.html">
+<div class="meta"><span>task 6</span><span>journal 050</span><span>2026-11-25</span><span>728 tests</span></div>
+<div class="head"><h3>Positions and padding masks</h3></div><p>For a left-padded batch you need only the mask: RoPE and ALiBi depend on position differences, so a shift changes nothing. Dropping the mask gives errors of ~0.09.</p><span class="try">Try: type prompt lengths and see each row&#x27;s positions and what each token may attend to &rarr;</span></a></li>
+<li class="tl-item" data-n="6"><a class="tl-card" style="--c:var(--p1)" href="06-moe-routing-ignores-padding.html">
+<div class="meta"><span>task 7</span><span>journal 051</span><span>2026-11-25</span><span>744 tests</span></div>
+<div class="head"><h3>MoE routing ignores padding</h3></div><p>The assumed failure does not exist here (no expert-capacity limit, so a pad cannot evict a real token), but padding silently corrupts load counts, the balancer, the aux loss and the experts read.</p><span class="try">Try: pad one token and see how many experts a step must read &rarr;</span></a></li>
+<li class="tl-item" data-n="7"><a class="tl-card" style="--c:var(--p1)" href="07-a-real-model-through-the-same-engine.html">
+<div class="meta"><span>task 8a</span><span>journal 052</span><span>2026-11-25</span><span>828 tests</span></div>
+<div class="head"><h3>A real model through the same engine</h3></div><p>Qwen3-1.7B matches our logits bit for bit, then shows the roofline holding at 1.29× its floor where our MoE runs 11× above: what looked like "MoE overhead" is partly small-model overhead.</p><span class="try">Try: slide the weight bytes and see when a step stops being host-bound &rarr;</span></a></li>
+<li class="tl-phase" style="color:var(--p2)">Phase 2 · Build the engine <span style="font-weight:400;text-transform:none;letter-spacing:0"> &middot; batching, a paged cache, a scheduler, chunking and sharing</span></li>
+<li class="tl-item" data-n="8"><a class="tl-card" style="--c:var(--p2)" href="08-batched-generation.html">
+<div class="meta"><span>task 8</span><span>journal 053</span><span>2026-11-25</span><span>831 tests</span></div>
+<div class="head"><h3>Batched generation</h3></div><p>32 sequences give 11.7× the throughput for 2.5× the step time on our MoE, but the roofline predicted a flat step on Qwen3 and was wrong: it rose 1.66×.</p><span class="try">Try: type prompt lengths; see how many slots are padding &rarr;</span></a></li>
+<li class="tl-item" data-n="9"><a class="tl-card" style="--c:var(--p2)" href="09-paged-kv-cache.html">
+<div class="meta"><span>task 9</span><span>journal 054</span><span>2026-11-25</span><span>897 tests</span></div>
+<div class="head"><h3>The paged KV cache</h3></div><p>Paging at 16-token blocks reserves 1.065× the live KV (against 1.82× padding to the longest, 2.17× reserving the maximum), at a cost of 2–8% per decode step for the gather.</p><span class="try">Try: change the block size and see the memory trade &rarr;</span></a></li>
+<li class="tl-item" data-n="10"><a class="tl-card" style="--c:var(--p2)" href="10-continuous-batching-engine.html">
+<div class="meta"><span>task 10</span><span>journal 055</span><span>2026-11-25</span><span>952 tests</span></div>
+<div class="head"><h3>The continuous-batching engine</h3></div><p>The engine has 13× lower TTFT and 2.9× the capacity of the baseline but only 0–11% more throughput than static batching, with worse per-token latency: it moves delay from the first token to the later ones.</p><span class="try">Try: run the same requests through a static server and a continuous one &rarr;</span></a></li>
+<li class="tl-item" data-n="11"><a class="tl-card" style="--c:var(--p2)" href="11-chunked-prefill.html">
+<div class="meta"><span>task 11</span><span>journal 056</span><span>2026-11-26</span><span>997 tests</span></div>
+<div class="head"><h3>Chunked prefill</h3></div><p>Chunking cures head-of-line blocking on compute-bound Qwen3 (a 417 ms stall becomes 130 ms) but barely helps our host-bound MoE and costs it 11–37% of its throughput.</p><span class="try">Try: choose a chunk size and see the iterations, the stall and the long prompt&#x27;s wait &rarr;</span></a></li>
+<li class="tl-item" data-n="12"><a class="tl-card" style="--c:var(--p2)" href="12-prefix-caching.html">
+<div class="meta"><span>task 12</span><span>journal 057</span><span>2026-11-26</span><span>1046 tests</span></div>
+<div class="head"><h3>Prefix caching</h3></div><p>The saving is exact and it is work, not time: prefill tokens fall by 160×(sharers−1), matching the workload's maximum to the token. Qwen3 shows it in TTFT (381 → 86 ms); our host-bound model does not.</p><span class="try">Try: compare two prompts block by block; compute the saving for a shared system prompt &rarr;</span></a></li>
+<li class="tl-phase" style="color:var(--p3)">Phase 3 · Serve requests <span style="font-weight:400;text-transform:none;letter-spacing:0"> &middot; each request with its own sampling, streamed as text</span></li>
+<li class="tl-item" data-n="13"><a class="tl-card" style="--c:var(--p3)" href="13-sampling-and-streaming.html">
+<div class="meta"><span>task 13</span><span>journal 058</span><span>2026-11-26</span><span>1169 tests</span></div>
+<div class="head"><h3>Per-request sampling and streaming</h3></div><p>One random number per sampled token makes a seeded request independent of its batch-mates (768 tokens, no divergence), and a stream must hold back exactly what could still become a stop string.</p><span class="try">Try: split a euro sign across tokens; feed a stop string in pieces &rarr;</span></a></li>
+<li class="tl-phase">Coming next <span style="font-weight:400;text-transform:none;letter-spacing:0"> &middot; from the spec, not started</span></li>
+<li class="tl-item todo" data-n="14"><div class="tl-card"><div class="head"><h3>Speculative decoding</h3></div><p>Draft tokens cheaply and verify them in one pass (the pieces 'copy-on-write' in step 12 was built for).</p></div></li>
+<li class="tl-item todo" data-n="15"><div class="tl-card"><div class="head"><h3>Checkpoint</h3></div><p>Full suite and every verify script green; the engine's results reviewed.</p></div></li>
+<li class="tl-item todo" data-n="16"><div class="tl-card"><div class="head"><h3>Quantization</h3></div><p>Smaller weights and a smaller KV cache: what they buy in bytes and what they cost in quality.</p></div></li>
+<li class="tl-item todo" data-n="17"><div class="tl-card"><div class="head"><h3>MoE inference behaviour</h3></div><p>How real routing differs from the uniform assumption, and expert reads at small batch.</p></div></li>
+<li class="tl-item todo" data-n="18"><div class="tl-card"><div class="head"><h3>Serving surface</h3></div><p>An HTTP server on the standard library around the engine and its streams.</p></div></li>
+<li class="tl-item todo" data-n="19"><div class="tl-card"><div class="head"><h3>[GPU] The engine on CUDA, and an open engine as the baseline</h3></div><p>Needs a rented GPU. The first numbers that say what a real accelerator does.</p></div></li>
+<li class="tl-item todo" data-n="20"><div class="tl-card"><div class="head"><h3>Checkpoint</h3></div><p>Suite green; the comparison entry reviewed for any number I cannot trace.</p></div></li>
+<li class="tl-item todo" data-n="21"><div class="tl-card"><div class="head"><h3>[GPU] Tensor-parallel scaling</h3></div><p>Splitting one model across GPUs.</p></div></li>
+<li class="tl-item todo" data-n="22"><div class="tl-card"><div class="head"><h3>[GPU] Expert parallelism and disaggregation</h3></div><p>Putting experts on different GPUs; separating prefill from decode.</p></div></li>
+<li class="tl-item todo" data-n="23"><div class="tl-card"><div class="head"><h3>Capacity planning, overload and failure</h3></div><p>How many requests a machine can carry, and what happens past that.</p></div></li>
+<li class="tl-item todo" data-n="24"><div class="tl-card"><div class="head"><h3>Capstone report</h3></div><p>The whole study, written up.</p></div></li>
+</ol></section>
+<p class="foot">Everything here opens straight from disk with no server. Fonts come from the internet; without a connection the pages fall back to system fonts. The figures labelled MEASURED were taken on one MPS laptop that was often loaded:
+they show the shape of a result, not what a GPU server would do. Source: <a href="../../journey_of_a_model/README.md">the journal</a> and <a href="../../docs/math/README.md">the math docs</a>.</p>
+</main>
+<script src="js/presets.js"></script><script src="js/course-logic.js"></script><script src="js/course-ui.js"></script>
+</body></html>

@@ -5,7 +5,7 @@
 > **Full derivation:** [`docs/math/inference-engineering/058-sampling-and-streaming.md`](../../docs/math/inference-engineering/058-sampling-and-streaming.md) — inverse-CDF sampling by hand, why a request needs its own random stream,
 > the UTF-8 arithmetic of a token that ends inside a character, what a stop string forces a stream to hold back, and the measurements.
 > Reproduced by [`verify_058_sampling_and_streaming.py`](../../docs/math/inference-engineering/verify_058_sampling_and_streaming.py).
-> **Try it:** [`site/streaming/`](../../site/streaming/index.html) is an interactive page for the two ideas below, computed live and checked against the Python by a test.
+> **Try it:** step 13 of [the inference course](../../site/inference/13-sampling-and-streaming.html) has interactive versions of the two ideas below (inverse-CDF sampling, a character split across tokens, a stop string fed in pieces), computed live and checked against the Python by a test.
 
 ## TL;DR
 

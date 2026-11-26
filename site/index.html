@@ -132,13 +132,13 @@ td code{white-space:nowrap}
       </article>
 
       <article class="card">
-        <div class="top"><span class="step">7 of 7</span><span class="path">site/streaming/index.html</span></div>
-        <h3><small>What may a stream show before it is sure?</small>Streaming explorer</h3>
-        <p>Type text and watch a byte-level tokenizer split a character across tokens, and why decoding each token alone sends a replacement character a client can never repair. Then type a stop string and the pieces a model produced, and see exactly what is held back, released or dropped. Interactive, and checked against the Python it ports.</p>
+        <div class="top"><span class="step">7 of 7</span><span class="path">site/inference/index.html</span></div>
+        <h3><small>How do you serve a model to many people at once?</small>Inference course</h3>
+        <p>A course built from the work that was actually done: thirteen steps from "decode one prompt" to an engine that batches, pages its memory, schedules requests, shares prefixes and streams text. One page per task, laid out on a timeline, each with the idea, a calculator you can play with, the real measurements (and their limits), what went wrong, and questions to check yourself.</p>
         <div class="meta">
-          <span><span class="mark" style="background:var(--cur)"></span>Computed live by <code>site/streaming/js/streaming.js</code>, replayed against <code>qwenmoe/infer/streaming.py</code> by <code>tests/test_site_streaming.py</code></span>
+          <span><span class="mark" style="background:var(--cur)"></span>Pages built by <code>uv run python scripts/build_inference_course.py</code> from the real <code>qwenmoe</code> code; every calculator is replayed against the Python by <code>tests/test_site_inference.py</code></span>
         </div>
-        <a class="open" href="streaming/index.html">Open the explorer &rarr;</a>
+        <a class="open" href="inference/index.html">Start the course &rarr;</a>
       </article>
     </div>
   </section>
@@ -168,7 +168,7 @@ td code{white-space:nowrap}
         <tr><td>Token journey</td><td><code>site/token-journey/data/</code></td><td><code>scripts/export_trace.py</code></td><td>checkpoints in <code>runs/ablation_study/</code> and <code>runs/modernized_presets/</code></td></tr>
         <tr><td>Architecture map</td><td><code>site/architecture-map/</code></td><td><code>docs/math/build_architecture_footer.py</code></td><td>&mdash; (docs, journal and code are all in git)</td></tr>
         <tr><td>Ablation study</td><td><code>site/ablation/data/</code></td><td><code>scripts/run_ablation_study.py</code></td><td>training logs in <code>runs/ablation_study/</code> and <code>runs/modernized_presets/</code>; corpus cache in <code>.cache/data/</code> when training</td></tr>
-        <tr><td>Streaming explorer</td><td><code>site/streaming/</code></td><td>Nothing to rebuild; everything is computed in the page</td><td>&mdash; (checked against the Python by <code>tests/test_site_streaming.py</code>)</td></tr>
+        <tr><td>Inference course</td><td><code>site/inference/</code></td><td><code>scripts/build_inference_course.py</code></td><td>&mdash; (the code, journal and docs are all in git; Qwen3&rsquo;s <code>config.json</code> is read from the Hugging Face cache when present)</td></tr>
       </tbody>
     </table></div>
   </section>

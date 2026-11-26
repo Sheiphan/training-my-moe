@@ -1,0 +1,380 @@
+"""`site/inference/js/course-logic.js` is the arithmetic behind the inference course's calculators. Every function in it is
+replayed here against the real Python it ports (budget, bench, build_padding_mask, generate_batch, BlockPool, Engine with a stub
+runner, PrefixCache) through Node, so a lesson page cannot teach something the code does not do. Skipped without Node."""
+import dataclasses
+import importlib.util
+import json
+import math
+import random
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+
+from qwenmoe.config import EngineConfig
+from qwenmoe.infer import budget
+from qwenmoe.infer.bench import FakeClock, percentile, percentile_is_resolved
+from qwenmoe.infer.engine import Engine
+from qwenmoe.infer.paged_cache import BlockPool, BlockTable
+from qwenmoe.infer.request import SamplingParams
+from qwenmoe.model.attention import build_padding_mask
+
+ROOT = Path(__file__).resolve().parents[1]
+LOGIC = ROOT / "site" / "inference" / "js" / "course-logic.js"
+PRESETS = ROOT / "site" / "inference" / "js" / "presets.js"
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+
+DRIVER = r"""
+const L = require(process.argv[1]);
+const P = require(process.argv[2]);
+const calls = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const out = calls.map((c) => {
+  const args = c.args.map((a) => (a && a.$model ? P.models[a.$model] : a));
+  return L[c.fn](...args);
+});
+process.stdout.write(JSON.stringify(out, (k, v) => (v === Infinity ? "Infinity" : v)));
+"""
+
+
+def node(calls):
+    p = subprocess.run(["node", "-e", DRIVER, str(LOGIC), str(PRESETS)], input=json.dumps(calls), capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    return json.loads(p.stdout)
+
+
+def close(a, b, tol=1e-9):
+    if b is None:
+        return a is None
+    return abs(a - b) <= tol * max(1.0, abs(b))
+
+
+def builder():
+    spec = importlib.util.spec_from_file_location("build_inference_course", ROOT / "scripts" / "build_inference_course.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["build_inference_course"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture(scope="module")
+def configs():
+    b = builder()
+    from configs.presets import SCALE_300M
+    out = {"ours": dataclasses.replace(SCALE_300M, vocab_size=4097)}
+    q = b.qwen3_config()
+    if q is not None:
+        out["qwen3"] = q
+    return out
+
+
+# ---- 047: the budget ---------------------------------------------------------------------------------------------------
+
+def test_the_presets_file_is_what_the_builder_computes_from_the_real_code():
+    b = builder()
+    fresh = b.compute_presets()
+    stored = json.loads(PRESETS.read_text()[PRESETS.read_text().index("{"): PRESETS.read_text().rindex("};") + 1])
+    assert stored["models"]["ours"] == fresh["models"]["ours"]
+    if "qwen3" in fresh["models"]:
+        assert stored["models"]["qwen3"] == fresh["models"]["qwen3"]
+    assert stored["paged"] == fresh["paged"] and stored["configFields"] == fresh["configFields"]
+
+
+def test_the_decode_step_matches_budget_py_for_both_models(configs):
+    rng = random.Random(0)
+    calls, wants = [], []
+    for name, cfg in configs.items():
+        for _ in range(40):
+            batch, ctx = rng.choice([1, 2, 4, 8, 32, 64, 200]), rng.choice([1, 16, 64, 256, 1024, 4096])
+            dtype, kvd = rng.choice([1, 2, 4]), rng.choice([None, 1, 2, 4])
+            touched = None if name == "qwen3" or rng.random() < 0.3 else rng.choice([2, 3.5, 5, 8])
+            bw, peak = rng.choice([213.4e9, 900e9, 3.35e12]), rng.choice([6.8e12, 60e12, 900e12])
+            calls.append({"fn": "decodeStep", "args": [{"$model": name}, {"batch": batch, "context": ctx, "dtypeBytes": dtype, "kvDtypeBytes": kvd,
+                                                          "touched": touched, "bw": bw, "peak": peak}]})
+            s = budget.decode_step(cfg, batch, ctx, dtype, kv_dtype_bytes=kvd, experts_touched_per_layer=touched)
+            wants.append({"weights": s.weight_bytes_read, "kvPerSeq": ctx * budget.kv_bytes_per_token(cfg, kvd or dtype), "bytes": s.bytes_moved,
+                          "flops": s.flops, "tMem": s.memory_time_s(bw), "tCompute": s.compute_time_s(peak), "floor": s.lower_bound_s(bw, peak),
+                          "intensity": s.intensity, "ridge": budget.ridge_point(bw, peak), "ceiling": budget.intensity_ceiling(cfg, ctx, dtype, kv_dtype_bytes=kvd),
+                          "crossover": budget.crossover_batch(cfg, ctx, dtype, bw, peak, kv_dtype_bytes=kvd, experts_touched_per_layer=touched),
+                          "bound": s.bound_by(bw, peak)})
+    for got, want in zip(node(calls), wants):
+        for k, v in want.items():
+            assert (got[k] == v) if k == "bound" else close(got[k], v), (k, got[k], v)
+
+
+def test_how_many_sequences_fit_matches_budget_py(configs):
+    rng = random.Random(1)
+    calls, wants = [], []
+    for name, cfg in configs.items():
+        for _ in range(30):
+            ctx, dtype, reserve = rng.choice([64, 256, 4096]), rng.choice([2, 4]), rng.choice([0.0, 0.1, 0.3])
+            mem = rng.choice([8, 24, 80]) * 2**30
+            calls.append({"fn": "maxConcurrent", "args": [{"$model": name}, {"context": ctx, "dtypeBytes": dtype, "kvDtypeBytes": None, "memBytes": mem, "reserve": reserve}]})
+            wants.append(budget.max_concurrent_sequences(cfg, dtype, mem, ctx, reserve))
+    assert node(calls) == wants
+
+
+# ---- 048: percentiles and the queue -----------------------------------------------------------------------------------------
+
+def test_percentiles_match_bench_py_and_resolution_matches():
+    rng = random.Random(2)
+    calls, wants = [], []
+    for _ in range(80):
+        vals = [round(rng.uniform(0, 100), 3) for _ in range(rng.randrange(1, 60))]
+        q = rng.choice([0, 25, 50, 90, 95, 99, 99.9, 100])
+        calls.append({"fn": "percentile", "args": [vals, q]})
+        wants.append(percentile(vals, q))
+        calls.append({"fn": "percentileResolved", "args": [len(vals), q]})
+        wants.append(percentile_is_resolved(len(vals), q))
+    for got, want in zip(node(calls), wants):
+        assert (got == want) if isinstance(want, bool) else close(got, want)
+
+
+def test_lindleys_recursion_and_pollaczek_khinchine():
+    arrivals = [0, 1, 2, 3, 10]                                          # math doc 048 Part 4, worked by hand
+    got = node([{"fn": "lindley", "args": [arrivals, 2]}])[0]
+    assert got["start"] == [0, 2, 4, 6, 10] and got["wait"] == [0, 1, 2, 3, 0] and got["finish"] == [2, 4, 6, 8, 12]
+    rng = random.Random(3)
+    calls, wants = [], []
+    for _ in range(40):
+        a = sorted(round(rng.uniform(0, 30), 2) for _ in range(rng.randrange(1, 25)))
+        s = [round(rng.uniform(0.1, 4), 2) for _ in a]
+        calls.append({"fn": "lindley", "args": [a, s]})
+        prev, start, wait = 0.0, [], []
+        for x, sv in zip(a, s):
+            st = max(x, prev)
+            start.append(st)
+            wait.append(st - x)
+            prev = st + sv
+        wants.append((start, wait))
+    for got, (start, wait) in zip(node(calls), wants):
+        assert all(close(g, w) for g, w in zip(got["start"], start)) and all(close(g, w) for g, w in zip(got["wait"], wait))
+    pk = node([{"fn": "pkWait", "args": [0.5, 1.0, 1.0]}, {"fn": "pkWait", "args": [1.0, 1.0, 1.0]}])
+    assert close(pk[0], 0.5 * 1.0 / (2 * (1 - 0.5))) and pk[1] == "Infinity"      # M/D/1 at rho 0.5: 0.5 s
+
+
+def test_the_decode_step_budget_arithmetic():
+    got = node([{"fn": "stepBudget", "args": [{"stepMs": 29.7, "syncs": 60, "syncUs": 190.3, "ops": 2339, "issueUs": 2.5}]}])[0]
+    assert close(got["syncMs"], 60 * 190.3 / 1000) and close(got["opMs"], 2339 * 2.5 / 1000)
+    assert close(got["rest"], 29.7 - got["syncMs"] - got["opMs"]) and close(got["speedup"], 29.7 / (29.7 - got["syncMs"]))
+
+
+# ---- 050: padding, positions, masks -----------------------------------------------------------------------------------------
+
+def test_the_padding_layout_and_attention_rule_match_build_padding_mask():
+    rng = random.Random(4)
+    for _ in range(25):
+        lengths = [rng.randrange(1, 9) for _ in range(rng.randrange(1, 6))]
+        W = max(lengths)
+        valid = torch.zeros(len(lengths), W, dtype=torch.bool)
+        for b, n in enumerate(lengths):
+            valid[b, W - n:] = True
+        mask = build_padding_mask(valid, W)
+        causal = torch.tril(torch.ones(W, W, dtype=torch.bool))
+        calls = [{"fn": "paddingLayout", "args": [lengths]}] + [{"fn": "attentionAllowed", "args": [lengths, b]} for b in range(len(lengths))]
+        res = node(calls)
+        pos = torch.arange(W)[None, :] - torch.tensor([W - n for n in lengths])[:, None]
+        for b in range(len(lengths)):
+            assert res[0]["valid"][b] == valid[b].tolist()
+            assert [p for p in res[0]["positions"][b] if p is not None] == pos[b][valid[b]].tolist()
+            want = ((mask[b, 0] == 0) & causal).tolist()
+            assert res[1 + b] == want
+
+
+# ---- 051 and 053: experts touched and padding waste -------------------------------------------------------------------------
+
+def test_expected_experts_touched_is_the_uniform_routing_formula_and_matches_a_simulation():
+    calls = [{"fn": "expectedExperts", "args": [N, k, T]} for N in (8, 64) for k in (1, 2, 6) for T in (1, 2, 8, 21, 64)]
+    got = node(calls)
+    for c, g in zip(calls, got):
+        N, k, T = c["args"]
+        assert close(g, N * (1 - (1 - k / N) ** T))
+    rng = random.Random(5)                                                # and it IS the mean of random routing
+    N, k, T, trials = 8, 2, 7, 20000
+    mean = sum(len({e for _ in range(T) for e in rng.sample(range(N), k)}) for _ in range(trials)) / trials
+    assert abs(mean - node([{"fn": "expectedExperts", "args": [N, k, T]}])[0]) < 0.03
+
+
+def test_slot_waste_matches_what_generate_batch_reports():
+    from qwenmoe.infer.batch import generate_batch
+    from tests.test_infer_batch import TOK, model_for
+
+    model = model_for("gqa_rope")
+    rng = random.Random(6)
+    for _ in range(8):
+        lengths = [rng.randrange(1, 12) for _ in range(rng.randrange(2, 6))]
+        new = rng.randrange(2, 7)
+        prompts = ["".join(rng.choice("abcdefghij ") for _ in range(n)) for n in lengths]
+        _, stats = generate_batch(model, TOK, prompts, max_new_tokens=new, temperature=0, return_stats=True)
+        js = node([{"fn": "slotWaste", "args": [lengths, new]}])[0]
+        assert js["computed"] == stats.slots_computed and js["real"] == stats.slots_real and js["padded"] == stats.slots_wasted
+        assert close(js["fraction"], js["formula"])                         # (W - mean) / (W + N - 1)
+
+
+# ---- 054: the paged cache ----------------------------------------------------------------------------------------------------
+
+def test_paged_usage_matches_real_block_tables():
+    rng = random.Random(7)
+    for _ in range(25):
+        lengths = [rng.randrange(1, 90) for _ in range(rng.randrange(1, 20))]
+        bs = rng.choice([1, 2, 4, 8, 16, 32])
+        pool = BlockPool(sum(-(-n // bs) for n in lengths), bs)
+        for n in lengths:
+            BlockTable(pool).extend(n)
+        js = node([{"fn": "pagedUsage", "args": [lengths, bs, 128]}])[0]
+        assert js["blocks"] == pool.n_used and js["paged"] == pool.n_used * bs and js["live"] == sum(lengths)
+        assert js["wasteSlots"] <= js["maxWasteSlots"]                       # at most b - 1 per sequence
+        assert js["reserveMax"] == len(lengths) * 128 and js["padToLongest"] == len(lengths) * max(lengths)
+
+
+# ---- 055: static against continuous batching -------------------------------------------------------------------------------------
+
+class Stub:
+    V = 16
+
+    def _logits(self, reqs):
+        out = torch.zeros(len(reqs), self.V)
+        for i, r in enumerate(reqs):
+            out[i, (r.tokens[-1] + 1) % self.V] = 1.0
+        return out
+
+    prefill = decode = _logits
+
+
+def stub_engine(slots, *, chunk=None, budget_tokens=64, prefix=False, blocks=512, bs=4, max_seq=128):
+    if chunk is None:
+        max_seq = min(max_seq, budget_tokens)          # the scheduler requires max_num_batched_tokens >= max_seq_len without chunking
+    cfg = EngineConfig(block_size=bs, num_blocks=blocks, max_num_seqs=slots, max_num_batched_tokens=budget_tokens, prefill_chunk_tokens=chunk or budget_tokens,
+                       chunked_prefill=chunk is not None, prefix_caching=prefix, block_headroom=0)
+    pool = BlockPool(cfg.num_blocks, cfg.block_size)
+    clock = FakeClock()
+    return Engine(Stub(), pool, cfg, max_seq, clock), clock
+
+
+def run_continuous(reqs, slots):
+    eng, clock = stub_engine(slots)
+    pending = sorted(range(len(reqs)), key=lambda i: (reqs[i]["arrive"], i))
+    ids, times = {}, {i: [] for i in range(len(reqs))}
+    for _ in range(500):
+        t = clock.now()
+        while pending and reqs[pending[0]]["arrive"] <= t:
+            i = pending.pop(0)
+            ids[eng.add_request([1, 2, 3, 4], SamplingParams(max_new_tokens=reqs[i]["tokens"]), arrival_time=reqs[i]["arrive"]).id] = i
+        for e in eng.step():
+            if e.token_id is not None:
+                times[ids[e.request_id]].append(t)
+        clock.advance(1.0)
+        if not pending and not eng.has_unfinished:
+            break
+    return times
+
+
+def test_the_continuous_simulation_gives_the_real_engines_token_times():
+    rng = random.Random(8)
+    cases = [([{"arrive": 0, "tokens": 6}, {"arrive": 0, "tokens": 2}, {"arrive": 1, "tokens": 2}], 2)]     # math doc 055 Part 1
+    for _ in range(40):
+        n = rng.randrange(1, 8)
+        cases.append(([{"arrive": rng.randrange(0, 12), "tokens": rng.randrange(1, 9)} for _ in range(n)], rng.randrange(1, 5)))
+    got = node([{"fn": "simulateContinuous", "args": [r, s]} for r, s in cases])
+    for (reqs, slots), g in zip(cases, got):
+        want = run_continuous(reqs, slots)
+        assert [r["times"] for r in g["requests"]] == [[float(x) for x in want[i]] for i in range(len(reqs))], (reqs, slots)
+    first = got[0]["requests"]                                                # the hand numbers of the doc
+    assert first[0]["times"] == [0, 1, 2, 3, 4, 5] and first[1]["times"] == [0, 1] and first[2]["times"] == [2, 3] and first[2]["ttft"] == 1
+
+
+def test_the_static_simulation_is_the_docs_hand_timeline():
+    got = node([{"fn": "simulateStatic", "args": [[{"arrive": 0, "tokens": 6}, {"arrive": 0, "tokens": 2}, {"arrive": 1, "tokens": 2}], 2]}])[0]
+    r = got["requests"]
+    assert [x["ttft"] for x in r] == [0, 0, 5] and [x["finish"] for x in r] == [6, 6, 8] and got["batches"][1]["start"] == 6   # math doc 055: C waits 5, B returns at 6
+
+
+# ---- 056: chunked prefill -----------------------------------------------------------------------------------------------------------
+
+def real_chunk_rows(P, chunk, D, budget_tokens):
+    eng, clock = stub_engine(D + 1, chunk=chunk, budget_tokens=budget_tokens)
+    for _ in range(D):
+        eng.add_request([1], SamplingParams(max_new_tokens=400))
+    eng.step()                                                              # the D short requests prefill and start decoding
+    long = eng.add_request(list(range(1, P + 1)), SamplingParams(max_new_tokens=3))
+    rows = []
+    while long.num_computed_tokens < P and len(rows) < 100:
+        eng.step()
+        s = eng.stats[-1]
+        rows.append({"prefill": s["prefill_tokens"], "decode": s["decode_tokens"]})
+    return rows
+
+
+def test_the_chunk_plan_matches_the_real_scheduler():
+    rng = random.Random(9)
+    for _ in range(25):
+        D = rng.randrange(0, 6)
+        budget_tokens = rng.randrange(D + 1, D + 40)               # D + 1: one spare token per iteration
+        chunk = rng.randrange(1, budget_tokens + 1)               # EngineConfig requires chunk <= the token budget
+        P = rng.randrange(2, 90)
+        want = real_chunk_rows(P, chunk, D, budget_tokens)
+        js = node([{"fn": "chunkPlan", "args": [P, chunk, D, budget_tokens]}])[0]
+        assert js == want, (P, chunk, D, budget_tokens, js, want)
+    assert node([{"fn": "chunkPlan", "args": [224, None, 6, 4096]}])[0] == [{"prefill": 224, "decode": 6}]     # no chunking: one iteration
+    assert close(node([{"fn": "iterationCost", "args": [51.9, 0.307, 64]}])[0], 51.9 + 0.307 * 64)
+
+
+# ---- 057: prefix caching ---------------------------------------------------------------------------------------------------------------
+
+def test_prefix_hits_and_savings_match_the_real_cache():
+    rng = random.Random(10)
+    for _ in range(25):
+        bs = rng.choice([2, 4, 8])
+        L = rng.randrange(bs + 1, 60)
+        S = rng.randrange(0, L)
+        sharers = rng.randrange(1, 6)
+        shared = [rng.randrange(1, 15) for _ in range(S)]
+        eng, _ = stub_engine(4, prefix=True, bs=bs)
+        prompts = []
+        for _ in range(sharers):
+            p = shared + [rng.randrange(1, 15) for _ in range(L - S)]
+            prompts.append(p)
+        cached = []
+        for p in prompts:
+            r = eng.add_request(p, SamplingParams(max_new_tokens=2))
+            eng.run_until_idle()
+            cached.append(r.n_cached_tokens)
+        js = node([{"fn": "prefixSavings", "args": [sharers, S, L, bs]}])[0]
+        # random suffixes can accidentally agree with an earlier prompt past S, so the real count is at least the model's;
+        # with suffixes that cannot coincide (below) it is exactly the formula
+        assert sum(cached) >= js["saved"], (cached, js)
+
+    eng, _ = stub_engine(4, prefix=True, bs=4)
+    L, S, sharers = 21, 10, 5
+    cached = []
+    for k in range(sharers):
+        p = list(range(1, S + 1)) + [100 + k * 50 + j for j in range(L - S)]    # suffixes that never coincide
+        r = eng.add_request(p, SamplingParams(max_new_tokens=2))
+        eng.run_until_idle()
+        cached.append(r.n_cached_tokens)
+    js = node([{"fn": "prefixSavings", "args": [sharers, S, L, 4]}])[0]
+    assert sum(cached) == js["saved"] == (sharers - 1) * 8                  # 10 // 4 = 2 whole blocks = 8 tokens for each later sharer
+    a = list(range(1, 17))
+    b = a[:8] + [99] * 8
+    assert node([{"fn": "prefixHitBlocks", "args": [a, b, 4]}, {"fn": "prefixHitBlocks", "args": [a, a, 4]}]) == [2, 3]   # identical prompt: capped so one token is computed
+
+
+# ---- 058: inverse-CDF sampling -------------------------------------------------------------------------------------------------------
+
+def test_draw_from_cdf_matches_the_real_sampler():
+    from qwenmoe.model.generate import draw_from_cdf
+    rng = random.Random(11)
+    calls, wants = [], []
+    for _ in range(300):
+        n = rng.randrange(1, 9)
+        probs = [rng.choice([0.0, 0.0, rng.random()]) for _ in range(n)]
+        if sum(probs) == 0:
+            probs[rng.randrange(n)] = 1.0
+        t = sum(probs)
+        probs = [x / t for x in probs]
+        u = rng.choice([0.0, 0.5, 0.999999, rng.random(), rng.random()])
+        calls.append({"fn": "drawFromCdf", "args": [probs, u]})
+        wants.append(int(draw_from_cdf(torch.tensor([probs], dtype=torch.float64), torch.tensor([[u]], dtype=torch.float64))[0, 0]))
+    assert [r["id"] for r in node(calls)] == wants

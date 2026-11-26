@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>QwenMoE — Step 4: Where a decode step goes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="css/course.css">
+</head><body>
+<nav class="topbar" aria-label="Course"><div class="wrap"><a href="../index.html">All pages</a><a href="index.html">Course home</a><span class="dots" role="list"><a class="done" href="01-what-inference-engineering-is.html" title="What inference engineering is">1</a><a class="done" href="02-kv-budget-and-roofline.html" title="The KV budget and the decode roofline">2</a><a class="done" href="03-benchmark-harness-and-baseline.html" title="The benchmark harness and the baseline">3</a><a class="done" href="04-where-a-decode-step-goes.html" title="Where a decode step goes" aria-current="page">4</a><a class="done" href="05-positions-and-padding-masks.html" title="Positions and padding masks">5</a><a class="done" href="06-moe-routing-ignores-padding.html" title="MoE routing ignores padding">6</a><a class="done" href="07-a-real-model-through-the-same-engine.html" title="A real model through the same engine">7</a><a class="done" href="08-batched-generation.html" title="Batched generation">8</a><a class="done" href="09-paged-kv-cache.html" title="The paged KV cache">9</a><a class="done" href="10-continuous-batching-engine.html" title="The continuous-batching engine">10</a><a class="done" href="11-chunked-prefill.html" title="Chunked prefill">11</a><a class="done" href="12-prefix-caching.html" title="Prefix caching">12</a><a class="done" href="13-sampling-and-streaming.html" title="Per-request sampling and streaming">13</a></span></div></nav>
+<main class="wrap">
+<header class="lesson-head">
+<p class="eyebrow"><a href="index.html">Inference course</a> &middot; Step 4 of 13 &middot; Phase 0 · Measure first</p>
+<h1>Where a decode step goes</h1>
+<p class="lede">The memory floor says a step could take 2.35 ms and it takes about 30. A fix aimed at the wrong thing (a faster kernel, a smaller cache) does nothing if the time is not in kernels. So where does one decode step go?</p>
+<div class="chips"><span class="chip">task <b>5</b></span><span class="chip">journal <b>049</b></span><span class="chip">2026-11-25</span><span class="chip"><b>687</b> tests pass after this step</span></div>
+</header>
+<section class="sec"><h2>The idea</h2>
+<p>The Python process on the CPU (the <b>host</b>) tells the GPU (the <b>device</b>) to run each operator. Issuing one takes a few microseconds and returns at once; the device runs it later. A <b>sync</b> is any point where the host needs a value <i>back</i> (<code>.item()</code>, a data-dependent shape): it must wait for everything queued, which stalls the pipeline. A step is <b>host-bound</b> when the host's issuing and waiting, not the device's arithmetic or memory, set its pace.</p>
+<p><b>Scope:</b> only the laptop half of task 5 was done. The GPU half (CUDA, <code>torch.compile</code>, CUDA graphs) needs a rented GPU and is not attempted; the profiler on MPS shows the host side only.</p>
+</section>
+<section class="sec"><h2>Try it: the step's budget</h2>
+<div class="widget" data-widget="stepbudget" data-title="Estimate = count × cost (the journal&#x27;s own method)"></div>
+</section>
+<section class="sec"><h2>What was measured</h2>
+<p>Our checkpoint, MPS, fp32, one sequence, 32 steps × 5 repeats.</p>
+<div class="tablewrap"><table><thead><tr><th>Timing</th><th class="num">p50</th></tr></thead><tbody><tr><td>step, ending with a wait for the device</td><td class="num">29.71 ms</td></tr><tr><td>until <code>forward</code> + argmax returned (no wait)</td><td class="num">29.13 ms (98.0%)</td></tr><tr><td>memory floor, top-2 experts</td><td class="num">2.35 ms</td></tr><tr><td>…with the re-stacking traffic</td><td class="num">5.01 ms</td></tr></tbody></table></div>
+<p>The measured step is 12.6× the plain floor. Per MoE layer, <code>dispatch_batched</code> makes 6 syncs (two <code>bincount</code> calls of 2 each, one <code>.item()</code>, one <code>nonzero</code>): <b>6 × 10 layers = 60</b>, equal to the whole-step profile.</p>
+<p class="measured-note"><span class="tag measured">MEASURED</span> counts and per-op costs, journal 049. The 38% and 20% are <b>estimates</b> (count × latency), the rest is not separated. Lines need not be additive.</p>
+</section>
+<section class="sec"><h2>What went wrong</h2>
+<ol class="wrong"><li><b>My first sync count was wrong by a factor of two.</b> The profiler reported 120; I had counted both <code>aten::item</code> and the <code>_local_scalar_dense</code> it calls. The real number is 60.</li><li><b>My first read of the hooked table would have been wrong.</b> Embedding, LM head and final norm each showed ~0.2 ms. That is the cost of one <i>wait</i>, not of the module: unresolved, not cheap.</li><li><b>A fourth number typed from memory</b> (5.00 ms; the arithmetic gives 5.006). A memory note now records the rule: derive expected values, never recall them.</li></ol>
+</section>
+<section class="sec"><h2>What this changed</h2>
+<p>A sync-free MoE path at small batch is the first thing worth trying (step 17 measures it). Removing the syncs alone, with nothing else changing, would make the step 1.62× faster: an upper bound, not a prediction.</p>
+</section>
+<section class="sec"><h2>Check yourself</h2><details class="qa"><summary>What is a sync and why is it expensive?</summary><p>A point where the host must wait for the device to finish everything queued, to read a value back. It costs about 0.19 ms here even when nothing is queued behind it, because the pipeline stalls.</p></details><details class="qa"><summary>If the step is 12.6× the floor, why not just make the kernels faster?</summary><p>The device is done 0.6 ms after the host finishes issuing. The time is in issuing and waiting, not in the kernels' arithmetic or memory traffic.</p></details><details class="qa"><summary>Does this mean MoE inference is always host-bound?</summary><p>No. Step 7 shows the same measurement on a dense 1.7B model, where the bytes dominate and the host needs only 13% of the step.</p></details></section>
+<section class="sec"><h2>Go deeper</h2><div class="deeper"><a href="../../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md"><b>Journal 049</b>The story: decisions, results, what went wrong<span>journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md</span></a><a href="../../docs/math/inference-engineering/049-where-the-decode-step-goes.md"><b>Math doc 049</b>Every number derived by hand<span>docs/math/inference-engineering/049-where-the-decode-step-goes.md</span></a><a href="../../docs/math/inference-engineering/verify_049_where_the_decode_step_goes.py"><b>Verify script</b>Asserts every number in the math doc<span>docs/math/inference-engineering/verify_049_where_the_decode_step_goes.py</span></a><a href="../../scripts/profile_decode.py"><b>Code</b>the profiler (laptop half of task 5)<span>scripts/profile_decode.py</span></a></div></section>
+<nav class="pager" aria-label="Previous and next step"><a href="03-benchmark-harness-and-baseline.html"><small>&larr; Step 3</small><b>The benchmark harness and the baseline</b></a><a class="next" href="05-positions-and-padding-masks.html"><small>Step 5 &rarr;</small><b>Positions and padding masks</b></a></nav>
+</main>
+<script src="js/presets.js"></script><script src="js/course-logic.js"></script><script src="js/course-ui.js"></script>
+</body></html>
