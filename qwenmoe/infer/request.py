@@ -71,6 +71,7 @@ class Request:
     output_ids: list[int] = field(default_factory=list)
     block_table: BlockTable | None = None
     num_computed_tokens: int = 0          # tokens whose keys/values are in the cache
+    scheduled_tokens: int = 0             # tokens the scheduler gave it THIS iteration (1 = a decode step; more = a prefill chunk)
     finish_reason: str | None = None      # length | context | stop | cancelled | timeout
     # the timeline the benchmark reads
     first_scheduled_time: float | None = None

@@ -198,7 +198,7 @@
     curve's knee means.
   - Syllabus week 7. _Requirements: 5.1, 5.2, 5.3, 5.5, 5.6, 5.7_
 
-- [ ] 11. Chunked prefill
+- [x] 11. Chunked prefill
   - Scheduler splits a long prompt into `prefill_chunk_tokens` chunks and
     schedules chunks together with decodes in one iteration (two forward calls
     per mixed iteration, per design.md). Off by default.

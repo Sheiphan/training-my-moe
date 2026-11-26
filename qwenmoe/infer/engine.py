@@ -41,7 +41,8 @@ class Runner(Protocol):
     """Computes next-token logits for requests whose block tables the scheduler has already extended."""
 
     def prefill(self, requests: list[Request]) -> torch.Tensor:
-        """`(len(requests), vocab)` logits after each request's whole token list (prompt + anything generated)."""
+        """`(len(requests), vocab)` logits after each request's next `scheduled_tokens` tokens, starting at its
+        `num_computed_tokens`. Without chunking that is the whole token list (prompt + anything generated)."""
         ...
 
     def decode(self, requests: list[Request]) -> torch.Tensor:
@@ -60,25 +61,29 @@ class PagedRunner:
 
     @torch.no_grad()
     def prefill(self, requests: list[Request]) -> torch.Tensor:
-        tokens = [r.tokens for r in requests]
-        lengths = [len(t) for t in tokens]
-        B, W = len(requests), max(lengths)
-        ids = torch.tensor([[0] * (W - n) + t for n, t in zip(lengths, tokens)], device=self.device)
-        valid = torch.tensor([[False] * (W - n) + [True] * n for n in lengths], device=self.device)
-        pad = torch.tensor([W - n for n in lengths], device=self.device)[:, None]
-        positions = torch.arange(W, device=self.device)[None, :] - pad
+        # row b computes tokens[start_b : start_b + count_b]; earlier tokens (start_b of them) are already in its blocks.
+        # Without chunking start is 0 and count is the whole token list, which is the left-padded prefill of task 8.
+        starts = [r.num_computed_tokens for r in requests]
+        counts = [r.scheduled_tokens for r in requests]
+        W = max(counts)
+        ids = torch.tensor([[0] * (W - c) + r.tokens[s:s + c] for r, s, c in zip(requests, starts, counts)], device=self.device)
+        query_ok = torch.tensor([[False] * (W - c) + [True] * c for c in counts], device=self.device)
+        pad = torch.tensor([W - c for c in counts], device=self.device)[:, None]
+        positions = torch.tensor(starts, device=self.device)[:, None] + torch.arange(W, device=self.device)[None, :] - pad
+        T = max(s + c for s, c in zip(starts, counts))                      # width of the gathered keys after this chunk is written
+        key_ok = torch.tensor([[False] * (T - s - c) + [True] * (s + c) for s, c in zip(starts, counts)], device=self.device)
         self.batch.rebind([r.block_table for r in requests])
-        self.batch.begin_step(W, lengths, extend=False)
+        self.batch.begin_step(W, counts, extend=False)
         logits, _ = self.model(ids, kv_caches=self.caches, positions=positions,
-                               attn_mask=build_padding_mask(valid, W),
-                               token_mask=valid if min(lengths) < W else None)
+                               attn_mask=build_padding_mask(key_ok, W),
+                               token_mask=query_ok if min(counts) < W else None)
         return logits[:, -1, :]
 
     @torch.no_grad()
     def decode(self, requests: list[Request]) -> torch.Tensor:
         lengths = [r.block_table.length for r in requests]          # already includes the slot for the fed token
         B, T = len(requests), max(lengths)
-        ids = torch.tensor([[r.output_ids[-1]] for r in requests], device=self.device)
+        ids = torch.tensor([[r.tokens[-1]] for r in requests], device=self.device)
         positions = torch.tensor([[n - 1] for n in lengths], device=self.device)
         valid = torch.tensor([[False] * (T - n) + [True] * n for n in lengths], device=self.device)
         self.batch.rebind([r.block_table for r in requests])
@@ -146,8 +151,18 @@ class Engine:
                 r.finish_time = now
                 events.append(Event(r.id, now, None, True, r.finish_reason))
         n_finished = 0
+        n_partial = 0
         if plan.prefill:
-            n_finished += self._emit(plan.prefill, self.runner.prefill(plan.prefill), events)
+            logits = self.runner.prefill(plan.prefill)
+            # a chunk that does not reach the end of the request's tokens makes no token yet
+            ends = [r.num_computed_tokens + r.scheduled_tokens == len(r.tokens) for r in plan.prefill]
+            n_partial = sum(1 for e in ends if not e)
+            for r, end in zip(plan.prefill, ends):
+                if not end:
+                    r.num_computed_tokens = r.block_table.length
+            if any(ends):
+                keep = [i for i, e in enumerate(ends) if e]
+                n_finished += self._emit([plan.prefill[i] for i in keep], logits[keep], events)
         if plan.decode:
             n_finished += self._emit(plan.decode, self.runner.decode(plan.decode), events)
         if not plan.is_empty or plan.retired or plan.preempted:
@@ -155,7 +170,8 @@ class Engine:
             self._record({
                 "iteration": self.iteration, "time": now, "running": len(self.scheduler.running),
                 "waiting": len(self.scheduler.waiting), "prefill_requests": len(plan.prefill),
-                "prefill_tokens": plan.prefill_tokens, "decode_tokens": len(plan.decode),
+                "prefill_tokens": plan.prefill_tokens, "partial_prefills": n_partial,
+                "decode_tokens": len(plan.decode),
                 "batched_tokens": plan.batched_tokens, "blocks_used": self.pool.n_used, "blocks_total": self.pool.num_blocks,
                 "block_fragmentation": round(self.pool.fragmentation, 6), "preemptions": len(plan.preempted),
                 "preempted_ids": [r.id for r in plan.preempted], "retired": len(plan.retired), "finished": n_finished})

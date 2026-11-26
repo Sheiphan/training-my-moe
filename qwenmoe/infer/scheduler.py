@@ -48,7 +48,7 @@ class Plan:
 
     @property
     def prefill_tokens(self) -> int:
-        return sum(r.block_table.length for r in self.prefill)
+        return sum(r.scheduled_tokens for r in self.prefill)
 
     @property
     def batched_tokens(self) -> int:
@@ -61,13 +61,16 @@ class Plan:
 
 class Scheduler:
     def __init__(self, config: EngineConfig, pool: BlockPool, max_seq_len: int):
-        if config.chunked_prefill:
-            raise NotImplementedError("chunked prefill is task 11; this scheduler does whole-prompt prefill only")
         if config.preemption != "recompute":
             raise ValueError(f"unsupported preemption mode {config.preemption!r}")
         if config.block_size != pool.block_size:
             raise ValueError(f"config.block_size {config.block_size} != pool.block_size {pool.block_size}")
-        if config.max_num_batched_tokens < max_seq_len:
+        if config.chunked_prefill and config.max_num_seqs > config.max_num_batched_tokens:
+            raise ValueError(
+                f"max_num_seqs ({config.max_num_seqs}) > max_num_batched_tokens ({config.max_num_batched_tokens}): "
+                "the decode rows alone could not fit one iteration"
+            )
+        if not config.chunked_prefill and config.max_num_batched_tokens < max_seq_len:
             raise ValueError(
                 f"max_num_batched_tokens ({config.max_num_batched_tokens}) < max_seq_len ({max_seq_len}): a preempted request "
                 "recomputes its whole sequence in one iteration, so it could never be re-admitted"
@@ -123,6 +126,9 @@ class Scheduler:
             self.waiting.remove(r)
             plan.retired.append(r)
 
+        if self.config.chunked_prefill:
+            return self._plan_chunked(plan, now)
+
         # 2. every running request needs a slot for the token it feeds this iteration
         queue = sorted(self.running, key=lambda x: x.sort_key)           # best first
         while queue:
@@ -135,6 +141,7 @@ class Scheduler:
                     break
             else:
                 r.block_table.extend(1)
+                r.scheduled_tokens = 1
                 plan.decode.append(r)
 
         # 3. admit, strictly in order, unless this iteration already evicted someone
@@ -152,6 +159,7 @@ class Scheduler:
                 self.waiting.remove(r)
                 r.block_table = BlockTable(self.pool)
                 r.block_table.extend(n)
+                r.scheduled_tokens = n
                 r.state = "running"
                 if r.first_scheduled_time is None:
                     r.first_scheduled_time = now
@@ -163,6 +171,71 @@ class Scheduler:
                 tokens_left -= n
         return plan
 
+    # ---- chunked prefill (task 11) -------------------------------------------------------
+    def _plan_chunked(self, plan: Plan, now: float) -> Plan:
+        """The same four steps, with one idea changed: a request always has *uncomputed tokens*
+        (`len(tokens) - num_computed_tokens`), and an iteration computes at most `prefill_chunk_tokens` of them
+        (a decode step is the case where one token is left). A token is sampled only when the chunk reaches the end.
+        Decode rows are never starved by a prefill: a prefilling request may use only the budget that the decode rows
+        still waiting in the queue do not need."""
+        bs, chunk = self.pool.block_size, self.config.prefill_chunk_tokens
+        tokens_left = self.config.max_num_batched_tokens
+        queue = sorted(self.running, key=lambda x: x.sort_key)           # best first
+        while queue:
+            r = queue.pop(0)
+            remaining = len(r.tokens) - r.num_computed_tokens
+            if remaining == 1:
+                n = 1
+            else:
+                reserved = sum(1 for x in queue if len(x.tokens) - x.num_computed_tokens == 1)
+                n = min(remaining, chunk, tokens_left - reserved)
+            if n < 1:
+                r.scheduled_tokens = 0
+                continue                                                  # no budget this iteration; it stays running, unscheduled
+            while self._blocks_needed(r, n) > self.pool.n_free:
+                victim = queue.pop() if queue else r                      # the worst request not yet served
+                self._preempt(victim)
+                plan.preempted.append(victim)
+                if victim is r:
+                    break
+            else:
+                r.block_table.extend(n)
+                r.scheduled_tokens = n
+                tokens_left -= n
+                (plan.decode if remaining == 1 else plan.prefill).append(r)
+
+        if not plan.preempted:
+            seqs_left = self.config.max_num_seqs - len(self.running)
+            # blocks already promised to prompts that are still being prefilled: they are not allocated yet, but a new
+            # admission must not spend them
+            committed = sum(max(0, -(-len(x.tokens) // bs) - len(x.block_table.blocks))
+                            for x in self.running if len(x.tokens) - x.num_computed_tokens > 1)
+            for r in list(self.waiting):
+                total = len(r.tokens)
+                first = min(total, chunk, tokens_left)
+                headroom = 0 if not self.running else self.config.block_headroom
+                if seqs_left < 1 or first < 1 or -(-total // bs) + headroom + committed > self.pool.n_free:
+                    break
+                self.waiting.remove(r)
+                r.block_table = BlockTable(self.pool)
+                r.block_table.extend(first)
+                r.scheduled_tokens = first
+                r.state = "running"
+                if r.first_scheduled_time is None:
+                    r.first_scheduled_time = now
+                if r.n_preemptions:
+                    r.n_recomputed_tokens += total
+                self.running.append(r)
+                plan.prefill.append(r)
+                committed += max(0, -(-total // bs) - len(r.block_table.blocks))
+                seqs_left -= 1
+                tokens_left -= first
+        return plan
+
+    def _blocks_needed(self, r: Request, n: int) -> int:
+        """Blocks `r` must still take from the pool to hold `n` more tokens."""
+        return -(-(r.block_table.length + n) // self.pool.block_size) - len(r.block_table.blocks)
+
     def _free(self, r: Request) -> None:
         if r.block_table is not None:
             r.block_table.free()
@@ -171,6 +244,7 @@ class Scheduler:
     def _preempt(self, r: Request) -> None:
         self._free(r)
         r.num_computed_tokens = 0
+        r.scheduled_tokens = 0
         r.state = "waiting"
         r.n_preemptions += 1
         self.running.remove(r)

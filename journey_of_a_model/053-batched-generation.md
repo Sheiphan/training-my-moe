@@ -8,7 +8,7 @@
 
 ## TL;DR
 
-- **What this entry is.** The code for static batched generation, [`generate_batch`](../qwenmoe/infer/batch.py#L59), landed
+- **What this entry is.** The code for static batched generation, [`generate_batch`](../qwenmoe/infer/batch.py#L60), landed
   in 052's commit (it was written before the real-model detour). This entry is its **experiment**: tokens per second against
   batch size on both models, the padding it wastes, and a roofline prediction checked against the measurement.
   New code: [`scripts/bench_batch.py`](../scripts/bench_batch.py) and [`scripts/probe_skinny_matmul.py`](../scripts/probe_skinny_matmul.py).

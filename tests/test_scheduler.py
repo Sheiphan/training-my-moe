@@ -301,8 +301,12 @@ def test_constructor_refuses_settings_that_would_deadlock():
         Scheduler(EngineConfig(**{**ok, "max_num_batched_tokens": 8, "prefill_chunk_tokens": 8}), pool, MAX_SEQ)
     with pytest.raises(ValueError, match="fewer than one full-length"):
         Scheduler(EngineConfig(**ok), BlockPool(2, 4), MAX_SEQ)
-    with pytest.raises(NotImplementedError):
-        Scheduler(EngineConfig(**ok, chunked_prefill=True), pool, MAX_SEQ)
+    # with chunking a preempted request is re-admitted a chunk at a time, so the whole-prompt budget rule no longer applies...
+    small = {**ok, "max_num_batched_tokens": 8, "prefill_chunk_tokens": 8, "chunked_prefill": True, "max_num_seqs": 4}
+    Scheduler(EngineConfig(**small), pool, MAX_SEQ)
+    # ...but the decode rows alone must still fit an iteration
+    with pytest.raises(ValueError, match="decode rows alone"):
+        Scheduler(EngineConfig(**{**small, "max_num_seqs": 9}), pool, MAX_SEQ)
     with pytest.raises(ValueError, match="block_size"):
         Scheduler(EngineConfig(**ok), BlockPool(16, 8), MAX_SEQ)
 
