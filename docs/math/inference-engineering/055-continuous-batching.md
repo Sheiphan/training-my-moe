@@ -246,7 +246,7 @@ so it is valid but not reproducible; per-request seeds are task 13.
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:110`](../../../qwenmoe/infer/engine.py#L110) |
+| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:133`](../../../qwenmoe/infer/engine.py#L133) |
 
 **Verified by:** [`verify_055_continuous_batching.py`](verify_055_continuous_batching.py) (`uv run python docs/math/inference-engineering/verify_055_continuous_batching.py`); latest results in [verify-status.md](../verify-status.md).
 
@@ -254,7 +254,7 @@ so it is valid but not reproducible; per-request seeds are task 13.
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-058). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-059). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

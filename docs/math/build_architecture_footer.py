@@ -90,6 +90,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "CHUNK": ("Chunked prefill: long prompts beside decode rows", 56, "infer", None),
     "PREFIX": ("Prefix cache: chained block keys, verified hits, LRU", 57, "infer", None),
     "STREAM": ("Streaming: per-request seeds, stop strings, incremental detokenization", 58, "infer", None),
+    "SPEC": ("Speculative decoding: draft, verify in one forward, roll back", 59, "infer", None),
 }
 
 GROUPS = [
@@ -152,6 +153,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("PAGED", "PREFIX", "shares full blocks", DOT, None), ("CHUNK", "PREFIX", "prefill starts at any token", DOT, None),
     ("ENGINE", "PREFIX", "admission looks up a prefix", DOT, None),
     ("ENGINE", "STREAM", "each event carries text", DOT, None), ("TOK", "STREAM", "token_bytes", DOT, None),
+    ("ENGINE", "SPEC", "verify forward per decode row", DOT, None), ("PAGED", "SPEC", "truncate rolls the cache back", DOT, None),
+    ("MTP", "SPEC", "the head as a drafter", DOT, None), ("STREAM", "SPEC", "one draw per committed token", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -291,6 +294,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     58: ("Sampling and streaming", "inverse-CDF sampling from one uniform number per token, why a request needs its own random stream, the UTF-8 arithmetic of a token that ends inside a character, and what a stop string forces a stream to hold back",
          "qwenmoe/infer/streaming.py, qwenmoe/model/generate.py, qwenmoe/infer/engine.py",
          "**Reuses 055's engine and 007's byte-level BPE**; Part A is `SCALE_300M` (a 4,097-token vocabulary that merged no multi-byte character), Part B is Qwen3-1.7B (052; 152k tokens)."),
+    59: ("Speculative decoding", "the verify forward and the greedy rule, why a rolled-back cache is exact, expected tokens per forward as a series and a closed form, the proof that the rejection rule keeps the target distribution (and the coupling that makes a seeded request unchanged), what the MTP head is fed, and what a longer forward costs by the roofline",
+         "qwenmoe/infer/speculative.py, qwenmoe/infer/engine.py, qwenmoe/model/mtp.py",
+         "**Reuses 055's engine, 054's `BlockTable.truncate`, 058's per-request generator and 028's MTP head**; Part A is `SCALE_300M` and a tiny char-level model that has a head, Part B is Qwen3-1.7B (052; no head, n-gram only)."),
 }
 
 
@@ -356,6 +362,7 @@ REFS: dict[str, tuple[str, str]] = {
     "CHUNK": ("qwenmoe/infer/scheduler.py", r"^    def _plan_chunked"),
     "PREFIX": ("qwenmoe/infer/prefix_cache.py", r"^class PrefixCache"),
     "STREAM": ("qwenmoe/infer/streaming.py", r"^class TokenStream"),
+    "SPEC": ("qwenmoe/infer/speculative.py", r"^class NgramDrafter"),
 }
 ROOT = HERE.parent.parent
 
@@ -471,6 +478,7 @@ STEPS: dict[str, str] = {
     "CHUNK": r"^## Part 1 — A long prompt in chunks",
     "PREFIX": r"^## Part 1 — A block's key includes its parent",
     "STREAM": r"^## Part 3 — A token can end inside a character",
+    "SPEC": r"^## Part 1 — One verify forward",
 }
 
 
@@ -526,7 +534,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-058): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-059): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation", "#fecdd3", "#be123c"),
 ]
 
 

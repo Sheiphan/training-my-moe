@@ -40,6 +40,10 @@ class MTPHead(nn.Module):
     Returns a new `(B, L, d_model)` hidden state; the caller projects it
     through the shared `lm_head`.
 
+    `kv_cache` and `attn_mask` (inference spec task 14, `None` by default = exactly the training-time head): the
+    head's own attention reads the fused states of every earlier position, so a head used as a *drafter* one
+    position at a time needs those states cached like a layer's keys and values (`MTPDrafter`).
+
     "Lightweight" = attention + a *dense* SwiGLU FFN (no MoE routing, so no
     router, no per-head auxiliary loss to juggle), each pre-normed with a
     residual, plus the DeepSeek-V3 fusion projection on the way in and an
@@ -62,10 +66,12 @@ class MTPHead(nn.Module):
         hidden: torch.Tensor,
         next_token_emb: torch.Tensor,
         positions: torch.Tensor,
+        kv_cache=None,
+        attn_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         fused = self.fuse(
             torch.cat([self.hidden_norm(hidden), self.emb_norm(next_token_emb)], dim=-1)
         )
-        x = fused + self.attn(self.attn_norm(fused), positions)
+        x = fused + self.attn(self.attn_norm(fused), positions, kv_cache=kv_cache, attn_mask=attn_mask)
         x = x + self.ffn(self.ffn_norm(x))
         return self.out_norm(x)

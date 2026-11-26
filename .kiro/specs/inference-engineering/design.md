@@ -563,4 +563,18 @@ blocks already promised to prompts in flight. With it off the scheduler takes th
 - `AsyncEngine` runs `step()` on the event loop's thread (no locking needed, a forward pass blocks other coroutines); a real server (task 18) would run the engine in its own thread.
 - Not built: `n > 1`, log-probabilities, logit bias, constrained decoding, a batched sampler that groups rows with equal settings (the per-row loop costs 5% to 12% of a B=8 step; 058).
 
+**Speculative decoding (task 14, [059](../../../journey_of_a_model/inference-engineering/059-speculative-decoding.md)).**
+- A draft is **opportunistic**, chosen after the scheduler planned the iteration: it takes only the token budget left over (`max_num_batched_tokens` minus the plan's tokens), only free blocks (an `OutOfBlocks` shortens it, nothing is ever evicted
+  for a draft), and at most what the request can still use (`min(num_draft_tokens, max_new_tokens - generated - 1, max_seq_len - len - 1)`). The scheduler is unchanged.
+- The verify is `PagedRunner.verify`: the chunk layout of task 11 (`chunk_inputs`) with `1 + k` tokens per row. After acceptance `BlockTable.truncate(L + c - 1)` rolls the cache back to every committed token but the last. No copy-on-write was needed
+  (the prefix cache registers only committed full blocks, after the rollback), so the note in the prefix-cache bullet above did not materialise.
+- **Acceptance is "sample, then compare", not a separate rejection test.** Both drafters propose a single definite token (a point mass), where the standard rule collapses to: draw the target's token with the uniform number plain decoding would use, commit it,
+  and call the guess accepted when they are equal. A seeded request therefore gets **the same tokens with speculation** (one uniform per committed token; the generator is rewound for positions that were not used). The general rule for a drafter that samples
+  from a distribution `q` is `rejection_step`, tested by exact enumeration and a chi-square bound, but no drafter here uses it.
+- `NgramDrafter` (prompt lookup) is stateless. `MTPDrafter` keeps a paged cache of the head's own attention and needs the trunk hidden state of every committed position (`PagedRunner(capture_hidden=True)`, `forward(return_hidden=True)`). It gives **one** draft
+  token (one head), refuses `prefix_caching` (a hit skips positions the trunk never computed), and drops a request whose head cache falls out of step.
+- Off by default: `speculative="off"` builds no drafter and the per-iteration record is the old one.
+- Not built: a draft *model*, Medusa/EAGLE heads, a chain of MTP heads of depth > 1, adaptive draft length (the measurements say it is the first thing to add: sampled decoding with an n-gram drafter at 3-10% acceptance loses 15-35%), tree verification,
+  a batched sampler for the verify rows.
+
 **Not built.** A Triton paged-attention kernel (no task builds one; task 19's comparison with a real engine shows what one buys), a single variable-length forward call for mixed iterations (still two calls), swapping to CPU.

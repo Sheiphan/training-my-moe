@@ -17,7 +17,7 @@ and each is summarised with `bench.summarize`. `--workload task3` is task 3's re
 outputs, constant); `mixed` has prompts uniform in 32-96 and outputs uniform in 8-48, where a static batch wastes slots.
 Every `EngineConfig` field tasks 9-12 own has a flag here (`block_size`, `num_blocks`, `max_num_seqs`,
 `max_num_batched_tokens`, `preemption`, `block_headroom`, `max_queue`, `chunked_prefill`, `prefill_chunk_tokens`,
-`prefix_caching`); a pool small enough to force preemption is just
+`prefix_caching`, and since task 14 `speculative`, `num_draft_tokens`); a pool small enough to force preemption is just
 `--num-blocks 40`.
 
 Limits: wall-clock on one laptop, `--n-requests` requests per point (default 60, of which 5 warm up): p50 and p95 are
@@ -84,6 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--chunked-prefill", action="store_true", default=d.chunked_prefill)
     p.add_argument("--prefill-chunk-tokens", type=int, default=d.prefill_chunk_tokens)
     p.add_argument("--prefix-caching", action="store_true", default=d.prefix_caching)
+    p.add_argument("--speculative", choices=["off", "ngram", "mtp"], default=d.speculative, help="task 14: the drafter the engine verifies")
+    p.add_argument("--num-draft-tokens", type=int, default=d.num_draft_tokens)
     return p
 
 
@@ -92,7 +94,7 @@ def engine_config(args: argparse.Namespace) -> EngineConfig:
                         max_num_batched_tokens=args.max_num_batched_tokens, preemption=args.preemption,
                         block_headroom=args.block_headroom, max_queue=args.max_queue,
                         chunked_prefill=args.chunked_prefill, prefill_chunk_tokens=args.prefill_chunk_tokens,
-                        prefix_caching=args.prefix_caching)
+                        prefix_caching=args.prefix_caching, speculative=args.speculative, num_draft_tokens=args.num_draft_tokens)
 
 
 def main(argv: list[str] | None = None) -> None:

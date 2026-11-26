@@ -240,7 +240,7 @@
     boundary problem with byte-level BPE.
   - Syllabus weeks 7 and 9. _Requirements: 6_
 
-- [ ] 14. Speculative decoding
+- [x] 14. Speculative decoding
   - `qwenmoe/infer/speculative.py`: `NgramDrafter`, `MTPDrafter` (read
     `model/mtp.py` and `_mtp_losses` first, per design.md), verify forward,
     greedy and rejection-sampling acceptance, `BlockTable.truncate` rollback.

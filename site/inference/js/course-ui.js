@@ -408,6 +408,38 @@
     update();
   };
 
+  /* ---------- 059: speculative decoding ---------- */
+  mounts.spec = (root) => {
+    const model = select(Object.keys(P.models).map((k) => [k, P.models[k].label]), "ours");
+    const alpha = el("input", { type: "range", min: 0, max: 1, step: 0.01, value: 0.6 });
+    const k = number(4, { min: 1, max: 8, step: 1 }), batch = number(1, { min: 1, step: 1 }), context = number(96, { min: 8, step: 1 });
+    const dtype = select([["4", "fp32 (4 B)"], ["2", "bf16 (2 B)"]], "4");
+    const bw = number((P.hardware.bw / 1e9).toFixed(1), { min: 1 }), peak = number((P.hardware.peak / 1e12).toFixed(2), { min: 0.01 });
+    const out = el("div", { class: "out" }), tbl = el("div"), note = el("p", { class: "note" });
+    const update = () => {
+      const m = P.models[model.value];
+      const a = +alpha.value, kk = Math.max(1, Math.floor(+k.value)), B = Math.max(1, Math.floor(+batch.value));
+      const o = { k: kk, context: +context.value, dtypeBytes: +dtype.value, bw: +bw.value * 1e9, peak: +peak.value * 1e12 };
+      const r = L.speculationCost(m, { ...o, batch: B });
+      const e = L.expectedTokensPerForward(a, kk), speedup = e / r.c;
+      out.textContent = "";
+      out.append(stat(`α = ${fmt(a, 2)}: tokens per forward`, fmt(e, 3)), stat("a verify costs", fmt(r.c, 3) + " × a decode step"), stat("speedup = tokens ÷ cost", fmt(speedup, 3) + "×", true),
+        stat("break-even acceptance α*", fmt(L.breakEvenAlpha(r.c, kk), 3)), stat("the verify is", r.verify.bound + "-bound"),
+        stat("experts touched per layer", m.nRouted ? `${fmt(r.decode.touched, 2)} → ${fmt(r.verify.touched, 2)} of ${m.nRouted}` : "dense: all, always"));
+      const rows = [1, 2, 4, 8, 16, 32, 64, 128, 256].map((b) => {
+        const c = L.speculationCost(m, { ...o, batch: b });
+        return [String(b), String(b * (kk + 1)), fmt(c.c, 3), c.verify.bound, fmt(e / c.c, 3) + "×", fmt(L.breakEvenAlpha(c.c, kk), 3)];
+      });
+      tbl.textContent = "";
+      tbl.append(table(["batch", "tokens in the verify", "cost vs decode", "verify is", `speedup at α = ${fmt(a, 2)}`, "break-even α*"], rows));
+      note.textContent = "Roofline arithmetic, not a measurement: a floor, with experts touched assumed uniform. This laptop's own steps sit well above their floors (step 5), so the measured table below is flatter than this one.";
+    };
+    root.append(el("div", { class: "controls" }, label("Model", model), label("Acceptance α (each guess, independent)", alpha), label("Draft length k", k), label("Batch", batch), label("Context (tokens)", context), label("Weights", dtype),
+      label("Bandwidth GB/s", bw), label("Peak TFLOP/s", peak)), out, tbl, note);
+    root.querySelectorAll("input,select").forEach((c) => c.addEventListener("input", update));
+    update();
+  };
+
   /* ---------- mount ---------- */
   document.querySelectorAll("[data-widget]").forEach((root) => {
     const build = mounts[root.dataset.widget];

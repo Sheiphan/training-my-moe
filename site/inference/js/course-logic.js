@@ -258,8 +258,40 @@
     return { id: idx, cdf, total, target };
   }
 
+  /* ---------- 059: speculative decoding (qwenmoe/infer/speculative.py, math doc 059 Parts 3 and 7) ---------- */
+
+  /** Expected tokens committed by one verify of k guesses when each is accepted independently with probability alpha. */
+  function expectedTokensPerForward(alpha, k) {
+    return alpha === 1 ? k + 1 : (1 - Math.pow(alpha, k + 1)) / (1 - alpha);
+  }
+  /** The acceptance at which a verify costing `c` decode steps stops paying (bisection, as break_even_alpha). */
+  function breakEvenAlpha(c, k) {
+    if (c <= 1) return 0;
+    if (expectedTokensPerForward(1, k) < c) return 1;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      if (expectedTokensPerForward(mid, k) < c) lo = mid; else hi = mid;
+    }
+    return hi;
+  }
+  /** Roofline time of a decode step for `batch` requests, and of a verify of k guesses each (batch*(k+1) tokens). Under uniform routing
+   *  the verify touches more experts. o: batch, k, context, dtypeBytes, bw, peak. Returns both steps and c = verify / decode. */
+  function speculationCost(m, o) {
+    const touchedFor = (T) => (m.nRouted ? Math.min(m.nRouted, Math.max(m.topK, expectedExperts(m.nRouted, m.topK, T))) : null);
+    const step = (T) => {
+      const weights = weightBytesRead(m, o.dtypeBytes, touchedFor(T));
+      const kv = o.batch * o.context * kvBytesPerToken(m, o.dtypeBytes);
+      const tMem = (weights + kv) / o.bw;
+      const tCompute = (T * flopsPerToken(m, o.context)) / o.peak;
+      return { tokens: T, touched: touchedFor(T), tMem, tCompute, t: Math.max(tMem, tCompute), bound: tCompute > tMem ? "compute" : "memory" };
+    };
+    const decode = step(o.batch), verify = step(o.batch * (o.k + 1));
+    return { decode, verify, c: verify.t / decode.t };
+  }
+
   return {
-    drawFromCdf,
+    drawFromCdf, expectedTokensPerForward, breakEvenAlpha, speculationCost,
     kvBytesPerToken, flopsPerToken, weightBytesRead, decodeStep, maxConcurrent,
     percentile, percentileResolved, lindley, pkWait, stepBudget,
     paddingLayout, attentionAllowed, expectedExperts, slotWaste, pagedUsage,

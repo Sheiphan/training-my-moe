@@ -29,7 +29,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 
-from qwenmoe.model.attention import MLAAttention
+from qwenmoe.model.attention import MLAAttention, build_padding_mask
 
 
 class OutOfBlocks(RuntimeError):
@@ -407,19 +407,40 @@ class PagedLatentKVCache:
         return self.batch.pool.n_used * self.batch.pool.block_size * token_bytes
 
 
+def build_paged_attn_caches(attns: list[nn.Module], pool: BlockPool, n_rows: int, device, dtype) -> list[PagedLayerKVCache | PagedLatentKVCache]:
+    """One paged cache per attention module in `attns`, sharing one `PagedBatch` of `n_rows` block tables. Split out of
+    `build_paged_kv_cache` (task 14) so that the MTP head's own attention, which is not a block of the model, gets a
+    cache the same way."""
+    batch = PagedBatch(pool, n_rows, len(attns), device)
+    caches: list[PagedLayerKVCache | PagedLatentKVCache] = []
+    for attn in attns:
+        if isinstance(attn, MLAAttention):
+            caches.append(PagedLatentKVCache(batch, attn.latent_dim, attn.rope_head_dim, dtype))
+        else:
+            caches.append(PagedLayerKVCache(batch, attn.n_kv_heads, attn.head_dim, dtype))
+    pool.block_copier = lambda src, dst: [c.copy_block(src, dst) for c in caches]     # copy-on-write copies a block in every layer
+    return caches
+
+
 def build_paged_kv_cache(model: nn.Module, pool: BlockPool, n_rows: int) -> list[PagedLayerKVCache | PagedLatentKVCache]:
     """One paged cache per transformer block, all sharing one `PagedBatch` of `n_rows` block tables
     (reachable as `caches[0].batch`). Storage is allocated now, on the model's device and dtype, so the
     hot loop never allocates. Pass the list to `QwenMoEModel.forward(..., kv_caches=...)`, and call
     `caches[0].batch.release()` when done to return the blocks."""
     param = next(model.parameters())
-    batch = PagedBatch(pool, n_rows, len(model.blocks), param.device)
-    caches: list[PagedLayerKVCache | PagedLatentKVCache] = []
-    for block in model.blocks:
-        attn = block.attn
-        if isinstance(attn, MLAAttention):
-            caches.append(PagedLatentKVCache(batch, attn.latent_dim, attn.rope_head_dim, param.dtype))
-        else:
-            caches.append(PagedLayerKVCache(batch, attn.n_kv_heads, attn.head_dim, param.dtype))
-    pool.block_copier = lambda src, dst: [c.copy_block(src, dst) for c in caches]     # copy-on-write copies a block in every layer
-    return caches
+    return build_paged_attn_caches([block.attn for block in model.blocks], pool, n_rows, param.device, param.dtype)
+
+
+def chunk_inputs(starts: list[int], counts: list[int], device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The layout of a forward over *chunks*: row `b` computes `counts[b]` tokens that sit at positions
+    `starts[b] ... starts[b] + counts[b] - 1` of its sequence (everything before `starts[b]` is already in its blocks).
+    Rows are left-padded to the widest chunk `W`. Returns `(positions (B, W), query_ok (B, W) bool, attn_mask)`, where
+    `attn_mask` is the additive padding mask over the gathered keys (task 6's `build_padding_mask`). A prefill is the
+    case `starts == 0`; a decode step is `counts == 1`; a speculative verify (task 14) is `counts == 1 + draft length`."""
+    W = max(counts)
+    query_ok = torch.tensor([[False] * (W - c) + [True] * c for c in counts], device=device)
+    pad = torch.tensor([W - c for c in counts], device=device)[:, None]
+    positions = torch.tensor(starts, device=device)[:, None] + torch.arange(W, device=device)[None, :] - pad
+    T = max(s + c for s, c in zip(starts, counts))                      # width of the gathered keys after this chunk is written
+    key_ok = torch.tensor([[False] * (T - s - c) + [True] * (s + c) for s, c in zip(starts, counts)], device=device)
+    return positions, query_ok, build_padding_mask(key_ok, W)

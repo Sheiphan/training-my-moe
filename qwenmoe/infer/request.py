@@ -93,6 +93,8 @@ class Request:
     n_recomputed_tokens: int = 0          # tokens prefilled again after a preemption
     generator: torch.Generator | None = None   # task 13: this request's random stream (from `params.seed`), advanced once per sampled token
     stream: object | None = None          # task 13: its `TokenStream` (text deltas, stop strings), when the engine has a tokenizer
+    n_drafted: int = 0                    # task 14: tokens a drafter proposed for it, over its whole life
+    n_draft_accepted: int = 0             # task 14: how many of them the model agreed with
 
     @property
     def tokens(self) -> list[int]:

@@ -13,10 +13,10 @@ PHASES = {
     1: ("Phase 1 · Make the model batch-safe", "padding, positions and a real model to test on"),
     2: ("Phase 2 · Build the engine", "batching, a paged cache, a scheduler, chunking and sharing"),
     3: ("Phase 3 · Serve requests", "each request with its own sampling, streamed as text"),
+    4: ("Phase 4 · Change how decoding works", "spend fewer weight reads per token: draft and verify, then smaller weights"),
 }
 
 UPCOMING = [
-    (14, "Speculative decoding", "Draft tokens cheaply and verify them in one pass (the pieces 'copy-on-write' in step 12 was built for)."),
     (15, "Checkpoint", "Full suite and every verify script green; the engine's results reviewed."),
     (16, "Quantization", "Smaller weights and a smaller KV cache: what they buy in bytes and what they cost in quality."),
     (17, "MoE inference behaviour", "How real routing differs from the uniform assumption, and expert reads at small batch."),
@@ -522,6 +522,56 @@ L.append(dict(
     qa=[("Why a generator per request instead of reseeding the global one?", "The global generator is shared by every row of every iteration; reseeding it per request would reset it in the middle of someone else's draws."),
         ("Why does a request keep the token that completed a stop string?", "The model had to compute it to learn that the text matched, and the ids are what the model produced. The stream hides the text, not the fact."),
         ("Why does the boundary problem barely show on Qwen3?", "Its tokenizer was trained on multilingual text and merged most multi-byte characters. A server tested only on English, or only on Qwen3, would never see the bug.")],
+))
+
+# --------------------------------------------------------------------------------------------------------- 14 (059)
+L.append(dict(
+    n=14, slug="speculative-decoding", task="14", entry="059", journal="059-speculative-decoding.md",
+    math="059-speculative-decoding.md", verify="verify_059_speculative_decoding.py",
+    title="Speculative decoding", date="2026-11-26", phase=4, tests=1293,
+    question="Decode reads every weight to make one token per request. If a cheap guess of the next few tokens could be checked in a single forward, one weight read would serve several tokens. How many does a guess buy, what must the engine get exactly right so the output does not change, and when does the guess cost more than it returns?",
+    headline="The output does not change (a seeded request even gets the same tokens). The speed does: on our 300M MoE greedy gains between nothing and a quarter, sampled decoding always loses, and on Qwen3-1.7B a repeating request gains ×3.2 alone while the gain is gone, or a loss, once the batch is four.",
+    **{"try": "set an acceptance rate and a batch size; see what a verify costs and where it stops paying"},
+    code=[("qwenmoe/infer/speculative.py", "drafters, acceptance rules, break_even_alpha"), ("qwenmoe/infer/engine.py", "_decode_speculative, PagedRunner.verify"), ("qwenmoe/infer/paged_cache.py", "BlockTable.truncate, chunk_inputs"), ("scripts/bench_speculative.py", "the four measurements")],
+    body="\n".join([
+        sec("The idea: guess, verify once, keep what agrees",
+            p("A <b>drafter</b> proposes the next <i>k</i> tokens cheaply. The model then runs <b>one</b> forward over <code>[last token, d<sub>1</sub>…d<sub>k</sub>]</code>: its own token at each of the <i>k</i>+1 positions, for one weight read. "
+              "The engine commits the model's tokens up to and including the first one that differs from the guess: between 1 and <i>k</i>+1 tokens, <b>never 0</b>."),
+            flow([("committed", "…c"), ("drafter", "d1 d2 d3"), ("one forward", "[c d1 d2 d3]"), ("the model's token", "t0 t1 t2 t3"), ("compare", "d1=t0? d2=t1? d3=t2?"), ("commit", "t0…tm, then roll the cache back")]),
+            p("Worked example: guesses [4, 2, 5], the model's own tokens [4, 2, 3, 1]. Two guesses match, the third does not: commit [4, 2, 3]. Every committed token is the model's own argmax given a prefix that was real, so the output equals plain greedy decoding (up to floating point: a longer forward sums in a different order; in every measured run no token differed)."),
+            terms([("drafter", "something cheap that guesses: a lookup of the last few tokens earlier in the same text (n-gram), or the model's own multi-token-prediction head"),
+                   ("acceptance rate", "guesses accepted ÷ guesses made. A guess after the first rejection is never tested, so this is below the per-guess probability α: for α = 0.8 and k = 4 it is 0.59"),
+                   ("tokens per forward", "tokens committed per row-step; 1 for a plain step")])),
+        sec("Why sampling keeps the distribution",
+            p("When decoding is sampled, \"the model's own token\" is a draw. The standard rule accepts a guess <i>d</i> drawn from <i>q</i> with probability min(1, <i>p</i>(<i>d</i>)/<i>q</i>(<i>d</i>)) and otherwise draws from the positive part of <i>p</i> − <i>q</i>, renormalised. "
+              "Then P(out = <i>x</i>) = min(<i>p</i>, <i>q</i>) + max(0, <i>p</i> − <i>q</i>) = <i>p</i>, whatever <i>q</i> is. Both drafters here propose one definite token, where the rule collapses to <b>draw the model's token with the uniform number plain decoding would use, commit it, and call the guess accepted when they are equal</b>. "
+              "That is what the engine does, and it is why a seeded request gets <i>exactly</i> its tokens back: one draw per committed token, with the generator rewound for the positions that were not used."),
+            callout("<b>A bound is only a test if a wrong sampler can exceed it.</b> On a 4-token vocabulary with 40,000 draws, χ² against the 99.9th percentile (16.27): the real rule scores 1.09–2.94; a sampler that skips verification and uses the draft as is scores 218,728.", "ok")),
+        sec("Rolling back the cache",
+            p("The verify wrote keys and values for all <i>k</i>+1 positions; only the committed ones are valid. After committing <i>c</i> tokens the block table is cut to <i>L</i> + <i>c</i> − 1 slots (the cache always holds every token but the last). With blocks of 4, <i>L</i> = 7 and <i>k</i> = 3: the step reserves 10 slots (3 blocks); a draft rejected at once keeps 7 (2 blocks) and one block returns to the pool in the same iteration."),
+            p("A draft is <b>opportunistic</b>: it takes only the token budget the iteration did not use and only free blocks, and never more than the request can still use. Nobody is evicted for a draft.")),
+        sec("Try it: what a verify costs, and where it stops paying", widget("spec", "Tokens per forward, the cost of a longer forward, and the break-even acceptance")),
+        sec("What was measured",
+            p(tag("measured") + " <b>Our 300M MoE, n-gram drafter, greedy:</b> output identical in every repetition of every point; speedup <b>×0.95–×1.25</b>, and the three repetitions of one point differ by up to 0.37, so no trend with batch size is resolved. Acceptance 0.24–0.38, 1.5–1.8 tokens per row-forward. "
+              "Speculation removes 24–40% of the decode iterations but each iteration costs 3–59% more, and the two nearly cancel."),
+            p(tag("measured") + " <b>Sampled decoding loses:</b> all ten points are slower (×0.66–×0.94) at 0.03–0.11 acceptance, and the sampling work for k+1 positions per row costs 0.6–0.9 ms per row. An engine that keeps drafting at 3% acceptance slows itself down."),
+            p(tag("measured") + " <b>The cost of a longer forward on our laptop:</b> 0.83–1.45× a decode step (the roofline predicts up to 2.16×). Our step is host-bound (10.98× its floor), so the extra tokens hide under time spent waiting for the host."),
+            p(tag("measured") + " <b>The MTP head</b> (the only checkpoint that has one: 2 layers, 600 steps, character level): it agrees with the trunk's own next token in 73.9% of positions teacher-forced, and greedy decoding accepts 96–100% of its guesses (×1.1–×1.8). That proves little: greedy text from a model that size is a loop, and the n-gram drafter with no weights accepts 63–76% on it. Running the head costs 22–23% of the iteration."),
+            p(tag("measured") + " <b>Qwen3-1.7B</b> (dense, near its memory floor, 152k vocabulary): <b>one request on repeating text: ×3.2 greedy, ×3.5 sampled</b>, every guess accepted (one prompt, not a rate). The same workload at batch 4, 8, 16: ×1.02, ×1.15, ×0.98. <b>Fresh text at batch ≥ 4 loses, greedy or sampled (×0.65–×0.84):</b> for greedy the iterations saved are exactly ×1.00, because every batch has a row whose guesses all fail, and the iterations only cost more (a verify of 4 guesses at batch 16 costs 1.67× a decode step)."),
+            p(tag("estimated") + " <b>Why the gain fades with batch size</b> (roofline, uniform-routing assumption): a MoE at batch 1 pays <i>more</i> for a longer verify (five tokens touch about 6 of 8 experts: 2.16× at k = 4, break-even acceptance 0.56), it is almost free from batch 8, and from batch 64 with k = 4 the verify is compute-bound and costs 1.72×."),
+            measured_note("journal 059 and math doc 059, one loaded laptop (load average about 5); every time is ±20%; 3 repetitions per point, medians, spread shown.")),
+        sec("What went wrong",
+            wrong(["<b>A draft length of 1 drafted nothing</b>: my cap was <code>min(k, remaining, room) − 1</code>. The smoke run's 'drafted rows 0.00' showed it.",
+                   "<b>Three of 23 planted bugs survived my first tests, none equivalent:</b> my stop token was the first token produced (made by the prefill, so no verify ever saw it); my token budget never bound; and a cap whose violation the finish rule hides. All 23 are caught now.",
+                   "<b>Wrong numbers of mine, caught by running the script</b>: a recalled fraction for the expected tokens (the sum is 2101/625 = 3.3616), and a block count I wrote as 2 that is 3.",
+                   "<b>My first benchmark used different prompts at different batch sizes</b>, which would have made a trend with batch size a trend with the text.",
+                   "<b>Two <code>pgrep -f</code> waits matched themselves</b>, so the chained benchmark runs never started until I read the process list.",
+                   "<b>The first repetition is systematically the worst</b> (30 of 44 points on two models, 3 of 16 on Qwen3; chance gives about 15, 5): a hypothesis is that a new tensor shape costs the device a one-off setup. Not isolated; the tables use medians."])),
+    ]),
+    qa=[("Does speculative decoding change what the model says?", "Under greedy decoding no (up to floating point, which never mattered in these runs). Under sampling the rule keeps the target distribution exactly, and for a seeded request the tokens are the same ones."),
+        ("Why does a verify commit at least one token even if every guess is wrong?", "The forward computes the model's own token at the first position anyway; committing it is free, so speculation never makes less progress than a plain step."),
+        ("Why does a batch not get the full speedup?", "A closed batch lasts as long as its slowest row: at batch 16 our rows needed 422 row-steps between them but the run took 35 iterations, so iterations saved (×1.34) was below tokens per row-forward (1.78)."),
+        ("Why is MTP drafting not shown to work well here?", "The only checkpoint with a head is tiny and under-trained, and its greedy text loops, which any drafter predicts. The task shows the machinery is exact (the cached, batched head output equals the training-time computation at every step) and nothing about how good MTP drafting is on a real model.")],
 ))
 
 LESSONS = L

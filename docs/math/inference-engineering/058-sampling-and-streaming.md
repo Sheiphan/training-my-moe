@@ -249,7 +249,7 @@ can be a `U+FFFD` that the next token rewrites.
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [057 Prefix caching](057-prefix-caching.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [057 Prefix caching](057-prefix-caching.md) · next: [059 Speculative decoding](059-speculative-decoding.md) →
 
 **This doc adds to the architecture:** inverse-CDF sampling from one uniform number per token, why a request needs its own random stream, the UTF-8 arithmetic of a token that ends inside a character, and what a stop string forces a stream to hold back. (Code: `qwenmoe/infer/streaming.py, qwenmoe/model/generate.py, qwenmoe/infer/engine.py`.)
 
@@ -265,7 +265,7 @@ can be a `U+FFFD` that the next token rewrites.
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-058). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-059). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

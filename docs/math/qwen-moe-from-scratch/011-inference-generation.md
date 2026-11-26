@@ -1257,7 +1257,7 @@ If you change the running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| generate(): decode loop | [011 · Part 2 — generate, one line at a time](011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:159`](../../../qwenmoe/model/generate.py#L159) |
+| generate(): decode loop | [011 · Part 2 — generate, one line at a time](011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:173`](../../../qwenmoe/model/generate.py#L173) |
 
 **Verified by:** [`verify_011_inference_generation.py`](verify_011_inference_generation.py) (`uv run python docs/math/qwen-moe-from-scratch/verify_011_inference_generation.py`); latest results in [verify-status.md](../verify-status.md).
 
@@ -1265,7 +1265,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-058). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-059). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

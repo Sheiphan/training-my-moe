@@ -109,6 +109,27 @@ def draw_from_cdf(probs: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
     return torch.where(probs.gather(-1, idx) > 0, idx, probs.argmax(dim=-1, keepdim=True))
 
 
+def filtered_probs(
+    next_logits: torch.Tensor,
+    temperature: float,
+    top_k: int | None,
+    top_p: float | None,
+    min_p: float | None = None,
+) -> torch.Tensor:
+    """`(rows, vocab)` logits -> the `(rows, vocab)` probabilities a sampled token is drawn from: scale by the
+    temperature, then `top_k` -> `top_p` -> `min_p` (each keeps at least the argmax), then softmax. Needs
+    `temperature > 0`. Split out of `_sample_next` (task 14) so that speculative decoding can ask for the target's
+    distribution at several positions without drawing from it; `_sample_next` calls it, so the two cannot drift."""
+    scaled_logits = next_logits / temperature
+    if top_k is not None:
+        scaled_logits = filter_top_k(scaled_logits, top_k)
+    if top_p is not None:
+        scaled_logits = filter_top_p(scaled_logits, top_p)
+    if min_p is not None:
+        scaled_logits = filter_min_p(scaled_logits, min_p)
+    return F.softmax(scaled_logits, dim=-1)
+
+
 def _sample_next(
     next_logits: torch.Tensor,
     temperature: float,
@@ -141,14 +162,7 @@ def _sample_next(
         next_logits = apply_repetition_penalty(next_logits, generated_ids, repetition_penalty)
     if temperature <= 0:
         return torch.argmax(next_logits, dim=-1, keepdim=True)
-    scaled_logits = next_logits / temperature
-    if top_k is not None:
-        scaled_logits = filter_top_k(scaled_logits, top_k)
-    if top_p is not None:
-        scaled_logits = filter_top_p(scaled_logits, top_p)
-    if min_p is not None:
-        scaled_logits = filter_min_p(scaled_logits, min_p)
-    probs = F.softmax(scaled_logits, dim=-1)
+    probs = filtered_probs(next_logits, temperature, top_k, top_p, min_p)
     if generator is not None:
         u = torch.rand(probs.size(0), 1, generator=generator, device=generator.device).to(probs.device)
         return draw_from_cdf(probs, u)

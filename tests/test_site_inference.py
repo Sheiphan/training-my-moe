@@ -387,6 +387,52 @@ def test_draw_from_cdf_matches_the_real_sampler():
     assert [r["id"] for r in node(calls)] == wants
 
 
+# ---- 059: speculative decoding ---------------------------------------------------------------------------------------------------------
+
+def test_expected_tokens_break_even_and_the_verify_cost_match_the_real_code(configs):
+    from qwenmoe.infer.speculative import break_even_alpha, expected_tokens_per_forward
+    rng = random.Random(14)
+    calls, wants = [], []
+    for _ in range(120):
+        k, alpha = rng.randrange(1, 9), rng.choice([0.0, 0.2, 0.5, 0.8, 1.0, rng.random()])
+        calls.append({"fn": "expectedTokensPerForward", "args": [alpha, k]})
+        wants.append(expected_tokens_per_forward(alpha, k))
+    for _ in range(120):
+        k, c = rng.randrange(1, 9), rng.choice([0.9, 1.0, 1.01, 1.3, 2.0, 5.0, 9.0, rng.uniform(1, 4)])
+        calls.append({"fn": "breakEvenAlpha", "args": [c, k]})
+        wants.append(break_even_alpha(c, k))
+    got = node(calls)
+    assert all(close(g, w) for g, w in zip(got, wants))
+    for name, cfg in configs.items():
+        N, tk, dense = cfg.n_routed_experts, cfg.top_k, name == "qwen3"
+        for _ in range(60):
+            B, k = rng.choice([1, 2, 4, 8, 16, 64, 256]), rng.randrange(1, 9)
+            ctx, dtb = rng.choice([32, 96, 512]), rng.choice([2, 4])
+            bw, peak = rng.choice([213.4e9, 900e9]), rng.choice([6.8e12, 60e12])
+
+            def step(T):
+                touched = None if dense else min(max(N * (1 - (1 - tk / N) ** T), tk), N)
+                t_mem = (budget.weight_bytes_read_per_step(cfg, dtb, touched) + B * budget.kv_bytes(cfg, ctx, dtb)) / bw
+                return max(t_mem, T * budget.decode_flops_per_token(cfg, ctx) / peak)
+
+            want = step(B * (k + 1)) / step(B)
+            js = node([{"fn": "speculationCost", "args": [{"$model": name}, {"batch": B, "k": k, "context": ctx, "dtypeBytes": dtb, "bw": bw, "peak": peak}]}])[0]
+            assert close(js["c"], want, 1e-9), (name, B, k, js["c"], want)
+            assert js["c"] >= 1.0 - 1e-12                                  # a longer forward never costs less than a shorter one
+
+
+def test_break_even_alpha_is_where_the_expected_tokens_equal_the_cost():
+    from qwenmoe.infer.speculative import break_even_alpha, expected_tokens_per_forward
+    for k in (1, 2, 4, 8):
+        for c in (1.2, 1.5, 2.0):
+            if expected_tokens_per_forward(1.0, k) > c:
+                a = break_even_alpha(c, k)
+                assert 0 < a < 1 and abs(expected_tokens_per_forward(a, k) - c) < 1e-9
+    assert break_even_alpha(1.0, 4) == 0.0                                  # a free forward pays at any acceptance
+    assert break_even_alpha(1.5, 1) == pytest.approx(0.5)                   # 1 + alpha = 1.5
+    assert break_even_alpha(2.5, 1) == 1.0                                  # one guess commits at most 2 tokens: never pays
+
+
 # ---- every script the course loads must at least parse (a syntax error blanks every widget on every page) ---------------------------------
 
 def test_every_course_script_parses():

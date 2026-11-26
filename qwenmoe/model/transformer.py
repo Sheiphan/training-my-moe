@@ -98,6 +98,7 @@ class QwenMoEModel(nn.Module):
         positions: torch.Tensor | None = None,
         attn_mask: torch.Tensor | None = None,
         token_mask: torch.Tensor | None = None,
+        return_hidden: bool = False,
     ) -> tuple[torch.Tensor, dict]:
         """`kv_caches` / `position_offset` (moe-modernization Requirement 8,
         both inert defaults): `generate(use_kv_cache=True)` passes one cache
@@ -128,6 +129,10 @@ class QwenMoEModel(nn.Module):
         seq_len)` bool tensor, `False` = padding. Padded positions are kept out
         of the MoE routing in every layer (see `MoELayer.forward`); attention
         still needs `attn_mask` to keep real tokens from reading them.
+
+        `return_hidden` (inference spec task 14, `False` by default): put the trunk's pre-final-norm hidden state,
+        `(batch, seq_len, d_model)`, in `extras["trunk_hidden"]`. That is what an MTP head consumes, so an MTP
+        *drafter* needs it for every position the forward computed. Off, `extras` is exactly what it was.
         """
         seq_len = input_ids.shape[1]
         if positions is None:
@@ -165,6 +170,8 @@ class QwenMoEModel(nn.Module):
         logits = self.lm_head(normed)
         combined_aux_loss = torch.stack(aux_losses).mean() if aux_losses else None
         extras: dict = {"aux_loss": combined_aux_loss}
+        if return_hidden:
+            extras["trunk_hidden"] = trunk_hidden
 
         if self.mtp_heads and self.training and targets is not None:
             mtp_losses = self._mtp_losses(trunk_hidden, input_ids, targets, positions)
