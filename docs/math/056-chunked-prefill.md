@@ -33,7 +33,7 @@ The short requests decode in every iteration. Without chunking the same prompt w
 
 ```mermaid
 gantt
-    title Iterations 1-4 (each cell one iteration; the long prompt is 10 tokens)
+    title Iterations 1-4 (each cell one iteration, the long prompt is 10 tokens)
     dateFormat X
     axisFormat %s
     section Whole prompt
