@@ -80,11 +80,11 @@ benchmarks may be cited as claims, never as results.
   explicit trace path is not required to support paged or quantized
   variants; it raises `NotImplementedError` for them.
 - **Docs conventions carry over unchanged.** Every task adds a numbered
-  `journey_of_a_model/NNN-*.md` entry (continuing from **046**, indexed in
+  `journey_of_a_model/inference-engineering/NNN-*.md` entry (continuing from **046**, indexed in
   that folder's `README.md`: every term defined, a Mermaid diagram, a
   "Questions that might come to mind" section, sourced paper links, full
   derivations with worked numeric examples) and, where it states
-  hand-computed numbers, a `docs/math/NNN-*.md` with a runnable
+  hand-computed numbers, a `docs/math/inference-engineering/NNN-*.md` with a runnable
   `verify_NNN_*.py` that pins those numbers to the real module and asserts
   them. `docs/math/run_all_verify.py` stays green.
 - **Open questions** (answer at the approval gate or the defaults stand):
@@ -441,11 +441,11 @@ as the training material.
 
 #### Acceptance Criteria
 
-1. WHEN a task completes THEN a `journey_of_a_model/NNN-*.md` entry
+1. WHEN a task completes THEN a `journey_of_a_model/inference-engineering/NNN-*.md` entry
    (numbering from 046) SHALL exist and be indexed in the README, following
    the journal standard in that README.
 2. WHEN an entry states hand-computed numbers THEN a
-   `docs/math/NNN-*.md` and `verify_NNN_*.py` SHALL exist, and
+   `docs/math/inference-engineering/NNN-*.md` and `verify_NNN_*.py` SHALL exist, and
    `uv run python docs/math/run_all_verify.py` SHALL pass.
 3. WHEN a figure, table or sentence reports a measurement THEN it SHALL come
    from a run recorded under `runs/` (or a committed result file) and say so.

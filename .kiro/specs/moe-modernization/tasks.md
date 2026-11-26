@@ -1,7 +1,7 @@
 # Implementation Plan
 
 > Convention (parent Requirement 13.2, 13.6–13.9): a task is not "done"
-> until a dated `journey_of_a_model/NNN-slug.md` beginner-explainer entry is
+> until a dated `journey_of_a_model/moe-modernization/NNN-slug.md` beginner-explainer entry is
 > added and indexed in `journey_of_a_model/README.md` — every term defined
 > before use, ≥1 Mermaid diagram, a "Questions that might come to mind"
 > section, the full derivation of any formula with a hand-worked numeric

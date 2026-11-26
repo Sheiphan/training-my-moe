@@ -50,7 +50,7 @@ Source for every technique below: `journey_of_a_model/moe-modernization/017-*` o
   `configs/presets.py`. No YAML/JSON schema layer (parent decision).
 - **Journal convention carries over unchanged** (parent Requirement 13.2,
   13.6–13.9): every completed task gets a dated
-  `journey_of_a_model/NNN-slug.md` beginner-explainer entry with a Mermaid
+  `journey_of_a_model/moe-modernization/NNN-slug.md` beginner-explainer entry with a Mermaid
   diagram, a "Questions that might come to mind" section, the full derivation
   of any formula with a hand-worked numeric example, and a link to the
   source paper.
@@ -385,7 +385,7 @@ project so I can trust each modernization before running the study on it.
    validation (valid defaults construct; invalid values raise `ValueError`).
 3. WHEN a task changes a numerical path THEN a test SHALL pin the
    "flag off ⇒ identical to today" invariant with an explicit tolerance.
-4. WHEN a task is completed THEN a dated `journey_of_a_model/NNN-slug.md`
+4. WHEN a task is completed THEN a dated `journey_of_a_model/moe-modernization/NNN-slug.md`
    entry SHALL be added and indexed in `journey_of_a_model/README.md`,
    following the parent spec's beginner-explainer standard (Requirement
    13.6–13.9): every term defined before use, ≥1 Mermaid diagram, a
