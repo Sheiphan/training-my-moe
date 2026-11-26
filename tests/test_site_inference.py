@@ -450,3 +450,41 @@ def test_the_course_ui_script_references_no_widget_the_lessons_do_not_use_and_vi
         used |= set(re.findall(r'data-widget="(\w+)"', page.read_text()))
     assert used <= built, f"lesson pages ask for widgets with no builder: {used - built}"
     assert built <= used, f"widgets built but never placed on a lesson: {built - used}"
+
+
+# ---- 061: quantization -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bits", [8, 4])
+def test_quantize_group_matches_quantize_weight(bits):
+    from qwenmoe.infer.quant import dequantize_weight, quantize_weight
+
+    rng = random.Random(bits)
+    cases = [[0.9, -1.0, 0.3, 0.55]] + [[rng.gauss(0, 0.2) for _ in range(rng.choice([4, 8, 16]))] for _ in range(20)] + [[0.0, 0.0, 0.0]]
+    got = node([{"fn": "quantizeGroup", "args": [v, bits]} for v in cases])
+    for v, g in zip(cases, got):
+        w = torch.tensor([v], dtype=torch.float32)
+        codes, scale = quantize_weight(w, bits, None, torch.float32)
+        back = dequantize_weight(codes, scale)
+        # a weight within 1e-6 of a tie could round the other way under float32 vs float64; none of these cases is
+        steps = [abs(x / g["scale"] - round(x / g["scale"])) for x in v]
+        assert all(abs(s - 0.5) > 1e-4 for s in steps)
+        assert g["codes"] == codes[0].tolist()
+        assert close(g["scale"], float(scale[0, 0]), 1e-6)
+        assert all(abs(a - float(b)) < 1e-6 for a, b in zip(g["back"], back[0]))
+        assert all(e <= g["bound"] * (1 + 1e-9) + 1e-12 for e in g["errors"])
+
+
+def test_bytes_per_weight_and_dequantize_traffic_match_python():
+    from qwenmoe.infer.quant import bytes_per_weight
+
+    cases = [(8, 64, 768, 2), (4, 64, 768, 2), (4, None, 768, 2), (8, None, 1536, 2), (None, None, 768, 4), (None, None, 768, 2), (4, 32, 1536, 2)]
+    got = node([{"fn": "bytesPerWeight", "args": [b, g, i, s]} for b, g, i, s in cases])
+    for (b, g, i, s), x in zip(cases, got):
+        assert close(x, bytes_per_weight(b, g, i, s))
+    assert node([{"fn": "dequantizeThenMatmulBytes", "args": [1.03125]}])[0] == 1.03125 + 8
+
+
+def test_round_half_even_matches_torch_round():
+    xs = [-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.4999, 4.5001, -0.0, 7.0]
+    got = node([{"fn": "roundHalfEven", "args": [x]} for x in xs])
+    assert got == torch.round(torch.tensor(xs)).tolist()

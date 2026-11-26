@@ -103,9 +103,6 @@ def test_check_fits_rejects_a_pool_smaller_than_one_sequence():
 # ledger and adds a reachability test in the style of `test_train_script.py`.
 # ---------------------------------------------------------------------------
 ENGINE_FIELD_OWNER = {
-    "weight_quant": "task 16",
-    "quant_group_size": "task 16",
-    "kv_quant": "task 16",
     "moe_gather_threshold": "task 17",
 }
 SERVE_FIELD_OWNER = {
@@ -121,7 +118,7 @@ SERVE_FIELD_OWNER = {
 # `EngineConfig` field that `scripts/bench_engine.py` forgets to expose fails there.
 WIRED_BY_BENCH_ENGINE = {"block_size", "num_blocks", "max_num_seqs", "max_num_batched_tokens", "preemption", "block_headroom",
                          "max_queue", "chunked_prefill", "prefill_chunk_tokens", "prefix_caching", "speculative",
-                         "num_draft_tokens"}
+                         "num_draft_tokens", "weight_quant", "quant_group_size", "kv_quant"}
 
 
 def test_the_fields_tasks_9_and_10_own_are_reachable_from_bench_engine():
@@ -132,11 +129,13 @@ def test_the_fields_tasks_9_and_10_own_are_reachable_from_bench_engine():
     args = build_parser().parse_args(["--checkpoint", "x", "--block-size", "8", "--num-blocks", "99", "--max-num-seqs", "3",
                                       "--max-num-batched-tokens", "4096", "--block-headroom", "2", "--max-queue", "7",
                                       "--chunked-prefill", "--prefill-chunk-tokens", "64", "--prefix-caching",
-                                      "--speculative", "ngram", "--num-draft-tokens", "3"])
+                                      "--speculative", "ngram", "--num-draft-tokens", "3",
+                                      "--weight-quant", "int4", "--quant-group-size", "32", "--kv-quant", "int8"])
     cfg = engine_config(args)
     assert (cfg.block_size, cfg.num_blocks, cfg.max_num_seqs, cfg.max_num_batched_tokens, cfg.block_headroom, cfg.max_queue) == (8, 99, 3, 4096, 2, 7)
     assert (cfg.chunked_prefill, cfg.prefill_chunk_tokens, cfg.prefix_caching) == (True, 64, True)
     assert (cfg.speculative, cfg.num_draft_tokens) == ("ngram", 3)
+    assert (cfg.weight_quant, cfg.quant_group_size, cfg.kv_quant) == ("int4", 32, "int8")
 
 
 def test_every_engine_field_has_an_owning_task():

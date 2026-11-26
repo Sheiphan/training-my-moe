@@ -86,6 +86,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prefix-caching", action="store_true", default=d.prefix_caching)
     p.add_argument("--speculative", choices=["off", "ngram", "mtp"], default=d.speculative, help="task 14: the drafter the engine verifies")
     p.add_argument("--num-draft-tokens", type=int, default=d.num_draft_tokens)
+    p.add_argument("--weight-quant", choices=["none", "int8", "int4"], default=d.weight_quant,
+                   help="task 16: weight-only quantization of a copy of the model (dequantize-then-matmul: smaller, not faster)")
+    p.add_argument("--quant-group-size", type=int, default=d.quant_group_size)
+    p.add_argument("--kv-quant", choices=["none", "int8"], default=d.kv_quant, help="task 16: int8 paged KV cache")
     return p
 
 
@@ -94,7 +98,8 @@ def engine_config(args: argparse.Namespace) -> EngineConfig:
                         max_num_batched_tokens=args.max_num_batched_tokens, preemption=args.preemption,
                         block_headroom=args.block_headroom, max_queue=args.max_queue,
                         chunked_prefill=args.chunked_prefill, prefill_chunk_tokens=args.prefill_chunk_tokens,
-                        prefix_caching=args.prefix_caching, speculative=args.speculative, num_draft_tokens=args.num_draft_tokens)
+                        prefix_caching=args.prefix_caching, speculative=args.speculative, num_draft_tokens=args.num_draft_tokens,
+                        weight_quant=args.weight_quant, quant_group_size=args.quant_group_size, kv_quant=args.kv_quant)
 
 
 def main(argv: list[str] | None = None) -> None:

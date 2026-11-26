@@ -17,8 +17,6 @@ PHASES = {
 }
 
 UPCOMING = [
-    (15, "Checkpoint", "Full suite and every verify script green; the engine's results reviewed."),
-    (16, "Quantization", "Smaller weights and a smaller KV cache: what they buy in bytes and what they cost in quality."),
     (17, "MoE inference behaviour", "How real routing differs from the uniform assumption, and expert reads at small batch."),
     (18, "Serving surface", "An HTTP server on the standard library around the engine and its streams."),
     (19, "[GPU] The engine on CUDA, and an open engine as the baseline", "Needs a rented GPU. The first numbers that say what a real accelerator does."),
@@ -572,6 +570,53 @@ L.append(dict(
         ("Why does a verify commit at least one token even if every guess is wrong?", "The forward computes the model's own token at the first position anyway; committing it is free, so speculation never makes less progress than a plain step."),
         ("Why does a batch not get the full speedup?", "A closed batch lasts as long as its slowest row: at batch 16 our rows needed 422 row-steps between them but the run took 35 iterations, so iterations saved (×1.34) was below tokens per row-forward (1.78)."),
         ("Why is MTP drafting not shown to work well here?", "The only checkpoint with a head is tiny and under-trained, and its greedy text loops, which any drafter predicts. The task shows the machinery is exact (the cached, batched head output equals the training-time computation at every step) and nothing about how good MTP drafting is on a real model.")],
+))
+
+# --------------------------------------------------------------------------------------------------------- 16 (061)
+L.append(dict(
+    n=16, slug="quantization", task="16", entry="061", journal="061-quantization.md",
+    math="061-quantization.md", verify="verify_061_quantization.py",
+    title="Quantization", date="2026-11-26", phase=4, tests=1400,
+    question="Decode reads every weight once per token, so storing weights in 8 or 4 bits instead of 32 should shrink the floor 4 or 8 times. What does that cost in quality, which layers must you leave alone, and did it make decoding faster here?",
+    headline="The bytes shrink exactly as the formula says and the error is bounded by half a step. Quality costs almost nothing at int8 and a lot at int4 on a trained model (+19% perplexity). And nothing quantized decoded faster: smaller, not faster.",
+    **{"try": "quantize a few weights yourself; see bytes per weight and what dequantize-then-matmul moves"},
+    code=[("qwenmoe/infer/quant.py", "quantize_weight, QuantLinear, quantize_model, quantize_rows_int8"), ("qwenmoe/infer/paged_cache.py", "the int8 KV cache"), ("scripts/quantize.py", "perplexity, bytes, speed, one matrix, the router")],
+    body="\n".join([
+        sec("The idea: round each weight to a small grid, with one scale per group",
+            p("A <b>group</b> of <i>g</i> weights shares one <b>scale</b> <i>s</i> = (largest magnitude) ÷ <i>q</i><sub>max</sub> (127 for int8, 7 for int4). Each weight is stored as the whole number <b>code</b> round(<i>w</i> ÷ <i>s</i>); reading it back is code × <i>s</i>. "
+              "The largest weight lands exactly on ±<i>q</i><sub>max</sub>, so nothing is clipped, and rounding to the nearest code is off by at most half a step: <b>|<i>w</i> − code·<i>s</i>| ≤ <i>s</i>/2</b> for every weight (on 100,000 random weights the largest error reached 0.99996 of it). "
+              "int4 packs two codes into one byte."),
+            terms([("weight-only", "only the stored weights are rounded; the numbers flowing through the model stay full precision"),
+                   ("group", "a run of weights that share a scale: an outlier only coarsens its own group"),
+                   ("dequantize-then-matmul", "rebuild a full-precision weight from the codes, then do the ordinary matrix multiply: smaller in memory, but the matmul still reads full-precision weights"),
+                   ("fused kernel", "one GPU routine that multiplies the codes directly. This repo has none")])),
+        sec("Try it: quantize a group, and price the formats", widget("quant", "Codes, errors, bytes, and what dequantize-then-matmul moves")),
+        sec("Which layers, and why not the others",
+            p("<b>Converted:</b> the attention projections, the expert, shared-expert and dense FFN weights, and the LM head. <b>Never:</b> norms, the embedding (a lookup, not a matmul), the MTP head, and the <b>router</b>. "
+              "The router picks the top-<i>k</i> experts from scores that training pushed together, so rounding noise swaps the choice, and a swapped choice is a different feed-forward network for that token."),
+            p(tag("measured") + " On our trained router, quantizing its weight changes the top-2 expert set of <b>0.42%</b> of tokens at int8 and <b>7.81%</b> at int4 (1 token in 13, in every MoE layer; 8,192 tokens in each of 10 layers)."),
+            p("<code>QuantLinear.weight</code> is a <i>property</i> that returns the dequantized matrix, so the batched expert dispatch, the trace path and everything else that reads <code>.weight</code> run unchanged: nothing in <code>model/</code> knows quantization exists.")),
+        sec("What was measured",
+            p(tag("measured") + " <b>Bytes are exact.</b> The formula <i>b</i>/8 + 2/<i>g</i> per weight predicts the real model's bytes to the byte for all 15 quantized variants. Ours: 1,349.8 MB → 360.8 MB (int8, ×3.74) → 192.1 MB (int4, ×7.03). Qwen3-1.7B: 6,882 → 3,019 MB (×2.28) → 2,159 MB (×3.19), because its full-precision embedding table (1,245 MB) stays. The KV cache: ours 20,480 → 5,280 bytes per token, Qwen3 229,376 → 58,240 (×3.9)."),
+            table(["", "ours (barely trained)", "Qwen3-1.7B (trained)"], [["int8 weights, perplexity", "−0.05%", "+0.67%"], ["int4 weights (group 64)", "+0.78%", "<b>+19.0%</b>"], ["int4, group 32 / 128 / per channel", "+0.68% / +0.59% / +0.76%", "+15.4% / +22.0% / <b>+72.9%</b>"],
+                                          ["int8 KV cache alone", "+0.02%", "+0.80%"], ["int4: greedy continuations identical (of 8)", "3", "<b>0</b> (all depart by token 4)"]], num=(1, 2)),
+            p("Ours is checkpoint step 1,231 of a planned 610,351 (5.0M tokens): its flat distributions make it easy to quantize and unrepresentative. On Qwen3 the group size is decisive: a smaller group confines an outlier's damage."),
+            p(tag("measured") + " <b>No weight-quantized variant decoded faster than fp32</b>, on either model, at batch 1 or 8, in any run: ours int8 ×0.69–×0.71 and int4 ×0.45; Qwen3 int8 ×0.14–×0.27 and int4 ×0.06–×0.15. The digits move between two runs of the same laptop (fp32's own batch-8 figure read 123, then 81 tok/s), so read the sign and the size class. "
+              "<b>bf16, which needs no quantization code, was the only speedup</b>: ours ×1.09 (B=1) and ×1.37 (B=8), Qwen3 ×1.50 at B=1 but ×0.56–0.62 at B=8, which I did not explain."),
+            p(tag("estimated") + " <b>Why: the arithmetic of dequantize-then-matmul.</b> It reads the codes (1.03 bytes per weight at int8), <i>writes</i> a full fp32 weight (4) and the matmul <i>reads it again</i> (4): 9.03 bytes against the 4 of plain fp32, so ×0.44 if bandwidth-bound. One matrix measured ×0.46 on ours; on Qwen3's matrix, dequantizing alone took 1.28 ms against 0.55 ms for the whole fp32 matmul. "
+              "A fused kernel would read only 1.03 bytes: up to ×3.9 for decode, which is bandwidth-bound (a few tokens per weight), and nothing for prefill, which is compute-bound (hundreds). This repo has no such kernel, so it cannot say what one would do."),
+            measured_note("journal 061 and math doc 061; one laptop; byte counts, perplexity and router flips do not depend on timing, every time does (±35% between runs).")),
+        sec("What went wrong",
+            wrong(["<b>My first worked example had a tie in it</b>: 0.5 × 7 = 3.5 rounds to 3 in float32 and 4 in float64. The half-step bound holds either way; a hand example should not depend on it.",
+                   "<b>Four of 19 planted bugs survived my first tests</b>, including a converted MTP head nobody noticed and an engine that ignored <code>kv_quant</code> (every KV test compared int8 with int8).",
+                   "<b>A test of mine failed without any bug planted</b>, which made 18 mutants look caught for the wrong reason: I counted parameters but the model also has buffers.",
+                   "<b>The byte formula was off by 768 weights</b> until I used the checkpoint's real vocabulary: one row of the head.",
+                   "<b>I almost trusted the speed numbers.</b> The load average hit 28 mid-run; I repeated the Qwen3 measurement and report both runs."])),
+    ]),
+    qa=[("Why isn't it faster if it stores fewer bytes?", "Because the matmul still reads a full-precision weight: the codes are expanded first. Only a kernel that multiplies the codes directly reads fewer bytes, and there is none here."),
+        ("Why is int4 fine on our model and terrible on Qwen3?", "Ours is barely trained, with flat distributions where swapping near-tied tokens costs little. Qwen3 is sharply trained with outliers in its weights, and the same grid error moves its distributions much more."),
+        ("Why does the group size matter?", "The step is the group's largest value ÷ 7, so one outlier coarsens everything in its group. One scale per output channel lets a single outlier coarsen thousands of weights: +72.9% on Qwen3."),
+        ("Why is bf16 faster when int8 is not?", "bf16 needs no extra work: the device has half-precision matmul kernels and every weight is simply 2 bytes. int8 weights need a dequantize first.")],
 ))
 
 LESSONS = L

@@ -91,6 +91,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "PREFIX": ("Prefix cache: chained block keys, verified hits, LRU", 57, "infer", None),
     "STREAM": ("Streaming: per-request seeds, stop strings, incremental detokenization", 58, "infer", None),
     "SPEC": ("Speculative decoding: draft, verify in one forward, roll back", 59, "infer", None),
+    "QUANT": ("Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul", 61, "infer", None),
 }
 
 GROUPS = [
@@ -155,6 +156,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("ENGINE", "STREAM", "each event carries text", DOT, None), ("TOK", "STREAM", "token_bytes", DOT, None),
     ("ENGINE", "SPEC", "verify forward per decode row", DOT, None), ("PAGED", "SPEC", "truncate rolls the cache back", DOT, None),
     ("MTP", "SPEC", "the head as a drafter", DOT, None), ("STREAM", "SPEC", "one draw per committed token", DOT, None),
+    ("ENGINE", "QUANT", "converts a copy of the model", DOT, None), ("PAGED", "QUANT", "int8 rows in blocks", DOT, None),
+    ("BUDGET", "QUANT", "bytes per weight, bytes per token", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -297,6 +300,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     59: ("Speculative decoding", "the verify forward and the greedy rule, why a rolled-back cache is exact, expected tokens per forward as a series and a closed form, the proof that the rejection rule keeps the target distribution (and the coupling that makes a seeded request unchanged), what the MTP head is fed, and what a longer forward costs by the roofline",
          "qwenmoe/infer/speculative.py, qwenmoe/infer/engine.py, qwenmoe/model/mtp.py",
          "**Reuses 055's engine, 054's `BlockTable.truncate`, 058's per-request generator and 028's MTP head**; Part A is `SCALE_300M` and a tiny char-level model that has a head, Part B is Qwen3-1.7B (052; no head, n-gram only)."),
+    61: ("Quantization", "the symmetric per-group scheme on four weights, the half-step error bound and that it is tight, two int4 values in one byte, bytes per weight and the exact byte count of a converted model, the rms error of a quantized matmul, why decode can benefit and prefill cannot, what dequantize-then-matmul moves instead, and why the router stays in full precision",
+         "qwenmoe/infer/quant.py, qwenmoe/infer/paged_cache.py, qwenmoe/infer/engine.py",
+         "**Reuses 047's roofline, 054's paged cache and 055's engine**; Part A is `SCALE_300M` (step 1,231, barely trained), Part B is Qwen3-1.7B (052; fully trained, 152k vocabulary)."),
 }
 
 
@@ -363,6 +369,7 @@ REFS: dict[str, tuple[str, str]] = {
     "PREFIX": ("qwenmoe/infer/prefix_cache.py", r"^class PrefixCache"),
     "STREAM": ("qwenmoe/infer/streaming.py", r"^class TokenStream"),
     "SPEC": ("qwenmoe/infer/speculative.py", r"^class NgramDrafter"),
+    "QUANT": ("qwenmoe/infer/quant.py", r"^class QuantLinear"),
 }
 ROOT = HERE.parent.parent
 
@@ -479,6 +486,7 @@ STEPS: dict[str, str] = {
     "PREFIX": r"^## Part 1 — A block's key includes its parent",
     "STREAM": r"^## Part 3 — A token can end inside a character",
     "SPEC": r"^## Part 1 — One verify forward",
+    "QUANT": r"^## Part 1 — Four weights, by hand",
 }
 
 
@@ -534,7 +542,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-059): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-061): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization", "#fecdd3", "#be123c"),
 ]
 
 

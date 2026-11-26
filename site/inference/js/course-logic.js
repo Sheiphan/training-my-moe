@@ -290,7 +290,36 @@
     return { decode, verify, c: verify.t / decode.t };
   }
 
+  /* ---------- 061: quantization (qwenmoe/infer/quant.py, math doc 061 Parts 1 and 4) ---------- */
+
+  const QMAX = { 8: 127, 4: 7 };
+  /** Round to nearest, halves to even (torch.round). */
+  function roundHalfEven(x) {
+    const f = Math.floor(x), d = x - f;
+    return d < 0.5 ? f : d > 0.5 ? f + 1 : (f % 2 === 0 ? f : f + 1);
+  }
+  /** One group: scale = max|w| / q_max (1 for an all-zero group), code = round(w / scale) clamped to +-q_max, read-back = code * scale. */
+  function quantizeGroup(values, bits) {
+    const qmax = QMAX[bits];
+    const amax = Math.max(0, ...values.map(Math.abs));
+    const scale = amax > 0 ? amax / qmax : 1;
+    const codes = values.map((v) => Math.max(-qmax, Math.min(qmax, roundHalfEven(v / scale))));
+    const back = codes.map((c) => c * scale);
+    return { scale, codes, back, errors: values.map((v, i) => Math.abs(v - back[i])), bound: scale / 2 };
+  }
+  /** Stored bytes per weight: bits/8 for the code plus the group's scale shared by its weights. bits = null: an unquantized weight of
+   *  `scaleBytes` bytes (4 = fp32, 2 = bf16). group = null: one scale per output channel (a group of inFeatures). */
+  function bytesPerWeight(bits, group, inFeatures, scaleBytes) {
+    if (bits === null) return scaleBytes;
+    return bits / 8 + scaleBytes / (group === null ? inFeatures : group);
+  }
+  /** Bytes moved per weight by dequantize-then-matmul: read the stored weight, write a full fp32 weight, read that again in the matmul. */
+  function dequantizeThenMatmulBytes(stored) {
+    return stored + 4 + 4;
+  }
+
   return {
+    quantizeGroup, bytesPerWeight, dequantizeThenMatmulBytes, roundHalfEven,
     drawFromCdf, expectedTokensPerForward, breakEvenAlpha, speculationCost,
     kvBytesPerToken, flopsPerToken, weightBytesRead, decodeStep, maxConcurrent,
     percentile, percentileResolved, lindley, pkWait, stepBudget,

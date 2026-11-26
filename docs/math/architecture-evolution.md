@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-059). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-061). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -69,6 +69,7 @@ flowchart TB
     CHUNK["Chunked prefill: long prompts beside decode rows"]
     PREFIX["Prefix cache: chained block keys, verified hits, LRU"]
     SPEC["Speculative decoding: draft, verify in one forward, roll back"]
+    QUANT["Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -169,6 +170,9 @@ flowchart TB
   PAGED -.->|truncate rolls the cache back| SPEC
   MTP -.->|the head as a drafter| SPEC
   STREAM -.->|one draw per committed token| SPEC
+  ENGINE -.->|converts a copy of the model| QUANT
+  PAGED -.->|int8 rows in blocks| QUANT
+  BUDGET -.->|bytes per weight, bytes per token| QUANT
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -180,7 +184,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
   class SAMPLER,ROOF hardware
-  class STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC inference
+  class STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -244,10 +248,11 @@ flowchart TB
 | Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](inference-engineering/052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../journey_of_a_model/inference-engineering/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:196`](../../qwenmoe/infer/hf_import.py#L196) |
 | Batched generation: slots, padding waste, roofline check | [053 · Part 1 — Slots: what a left-padded batch computes...](inference-engineering/053-batched-generation.md#part-1--slots-what-a-left-padded-batch-computes-hand-then-the-real-code) | [journal 053](../../journey_of_a_model/inference-engineering/053-batched-generation.md) | [`qwenmoe/infer/batch.py:60`](../../qwenmoe/infer/batch.py#L60) |
 | Paged KV cache: blocks, block tables, gather | [054 · Part 1 — Internal fragmentation: at most b-1 slot...](inference-engineering/054-paged-kv-cache.md#part-1--internal-fragmentation-at-most-b-1-slots-per-sequence-hand) | [journal 054](../../journey_of_a_model/inference-engineering/054-paged-kv-cache.md) | [`qwenmoe/infer/paged_cache.py:39`](../../qwenmoe/infer/paged_cache.py#L39) |
-| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](inference-engineering/055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:133`](../../qwenmoe/infer/engine.py#L133) |
+| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](inference-engineering/055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:136`](../../qwenmoe/infer/engine.py#L136) |
 | Chunked prefill: long prompts beside decode rows | [056 · Part 1 — A long prompt in chunks, beside decoding...](inference-engineering/056-chunked-prefill.md#part-1--a-long-prompt-in-chunks-beside-decoding-requests-hand) | [journal 056](../../journey_of_a_model/inference-engineering/056-chunked-prefill.md) | [`qwenmoe/infer/scheduler.py:201`](../../qwenmoe/infer/scheduler.py#L201) |
 | Prefix cache: chained block keys, verified hits, LRU | [057 · Part 1 — A block's key includes its parent (HAND)](inference-engineering/057-prefix-caching.md#part-1--a-blocks-key-includes-its-parent-hand) | [journal 057](../../journey_of_a_model/inference-engineering/057-prefix-caching.md) | [`qwenmoe/infer/prefix_cache.py:49`](../../qwenmoe/infer/prefix_cache.py#L49) |
 | Speculative decoding: draft, verify in one forward, roll back | [059 · Part 1 — One verify forward, committed by hand (H...](inference-engineering/059-speculative-decoding.md#part-1--one-verify-forward-committed-by-hand-hand) | [journal 059](../../journey_of_a_model/inference-engineering/059-speculative-decoding.md) | [`qwenmoe/infer/speculative.py:43`](../../qwenmoe/infer/speculative.py#L43) |
+| Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul | [061 · Part 1 — Four weights, by hand (HAND, then COMPUTED)](inference-engineering/061-quantization.md#part-1--four-weights-by-hand-hand-then-computed) | [journal 061](../../journey_of_a_model/inference-engineering/061-quantization.md) | [`qwenmoe/infer/quant.py:121`](../../qwenmoe/infer/quant.py#L121) |
 
 ## Timeline
 

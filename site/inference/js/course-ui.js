@@ -440,6 +440,36 @@
     update();
   };
 
+  /* ---------- 061: quantization ---------- */
+  mounts.quant = (root) => {
+    const vals = el("input", { type: "text", value: "0.9, -1.0, 0.3, 0.55", spellcheck: "false", autocomplete: "off" });
+    const bits = select([["8", "int8 (q_max 127)"], ["4", "int4 (q_max 7)"]], "4");
+    const group = select([["32", "group 32"], ["64", "group 64"], ["128", "group 128"], ["pc", "one scale per output channel"]], "64");
+    const inF = number(768, { min: 2, step: 2 });
+    const err = el("p", { class: "status", style: "color:var(--bad)" }), out = el("div", { class: "out" }), tbl = el("div"), cost = el("div"), note = el("p", { class: "note" });
+    const update = () => {
+      err.textContent = "";
+      const v = vals.value.split(",").map((x) => x.trim()).filter(Boolean).map(Number);
+      if (!v.length || v.some((x) => !Number.isFinite(x)) || v.length > 64) { err.textContent = "Give between 1 and 64 numbers separated by commas."; return; }
+      const b = +bits.value, q = L.quantizeGroup(v, b);
+      out.textContent = "";
+      out.append(stat("scale = max|w| ÷ q_max", fmt(q.scale, 6)), stat("half a step (the error bound)", fmt(q.bound, 6)), stat("largest error", fmt(Math.max(...q.errors), 6), true),
+        stat("error ≤ bound?", q.errors.every((e) => e <= q.bound * (1 + 1e-9) + 1e-12) ? "yes, for every weight" : "NO"));
+      tbl.textContent = "";
+      tbl.append(table(["w", "w ÷ scale", "code", "code × scale", "|error|"], v.map((x, i) => [fmt(x, 4), fmt(x / q.scale, 4), String(q.codes[i]), fmt(q.back[i], 6), fmt(q.errors[i], 6)])));
+      const n = Math.max(2, Math.floor(+inF.value)), g = group.value === "pc" ? null : +group.value;
+      const bi = L.bytesPerWeight(b, g, n, 2), mv = L.dequantizeThenMatmulBytes(bi);
+      cost.textContent = "";
+      cost.append(table(["format", "bytes per weight", "vs fp32", "vs bf16"], [
+        ["fp32", "4", "1×", "0.5×"], ["bf16", "2", "2×", "1×"],
+        [`int${b}, ${g === null ? "per channel" : "group " + g}`, fmt(bi, 4), fmt(4 / bi, 2) + "× smaller", fmt(2 / bi, 2) + "× smaller"]]));
+      note.textContent = `If decode is bandwidth-bound, a kernel that reads only the stored bytes could run up to ${fmt(4 / bi, 2)}× faster than fp32. Dequantize-then-matmul moves ${fmt(mv, 3)} bytes per weight instead (read the codes, write a full fp32 weight, read it again), so it runs at about ${fmt(4 / mv, 2)}× the fp32 speed: smaller, not faster. Arithmetic, not a measurement; the measured table below shows what this laptop did.`;
+    };
+    root.append(el("div", { class: "controls" }, label("Weights of one group (comma separated)", vals), label("Format", bits), label("Group size", group), label("in_features of the layer (for per-channel)", inF)), err, out, tbl, cost, note);
+    root.querySelectorAll("input,select").forEach((c) => c.addEventListener("input", update));
+    update();
+  };
+
   /* ---------- mount ---------- */
   document.querySelectorAll("[data-widget]").forEach((root) => {
     const build = mounts[root.dataset.widget];

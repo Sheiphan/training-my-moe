@@ -332,20 +332,32 @@ class PagedBatch:
 
 
 class PagedLayerKVCache:
-    """One GQA layer's keys and values in blocks. Same protocol as `LayerKVCache`."""
+    """One GQA layer's keys and values in blocks. Same protocol as `LayerKVCache`.
 
-    def __init__(self, batch: PagedBatch, n_kv_heads: int, head_dim: int, dtype: torch.dtype):
-        self.batch, self.n_kv_heads, self.head_dim = batch, n_kv_heads, head_dim
+    `kv_quant="int8"` (task 16, off by default): the stores hold int8 codes plus one fp16 scale per (token, head);
+    `append` quantizes what it writes and dequantizes what it gathers, to `dtype`. A token's row is quantized on its own, so
+    the stored value does not depend on which other tokens share the step."""
+
+    def __init__(self, batch: PagedBatch, n_kv_heads: int, head_dim: int, dtype: torch.dtype, kv_quant: str = "none"):
+        if kv_quant not in ("none", "int8"):
+            raise ValueError(f"kv_quant must be 'none' or 'int8', got {kv_quant!r}")
+        self.batch, self.n_kv_heads, self.head_dim, self.kv_quant, self.dtype = batch, n_kv_heads, head_dim, kv_quant, dtype
         slots = batch.pool.num_blocks * batch.pool.block_size + 1      # +1: the always-zero slot padding reads from
         shape = (slots, n_kv_heads, head_dim)
-        self.k_store = torch.zeros(shape, dtype=dtype, device=batch.device)
-        self.v_store = torch.zeros(shape, dtype=dtype, device=batch.device)
+        store_dtype = torch.int8 if kv_quant == "int8" else dtype
+        self.k_store = torch.zeros(shape, dtype=store_dtype, device=batch.device)
+        self.v_store = torch.zeros(shape, dtype=store_dtype, device=batch.device)
+        if kv_quant == "int8":
+            self.k_scale = torch.zeros(shape[:2], dtype=torch.float16, device=batch.device)
+            self.v_scale = torch.zeros(shape[:2], dtype=torch.float16, device=batch.device)
 
     def append(self, k_new: torch.Tensor, v_new: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """`k_new`, `v_new`: `(batch, n_kv_heads, new_len, head_dim)`. Returns the whole prefix as
         `(batch, n_kv_heads, T, head_dim)`, left-aligned, zeros in the padding."""
         B, H, new_len, d = k_new.shape
         st = self.batch.take(new_len)
+        if self.kv_quant == "int8":
+            return self._append_int8(k_new, v_new, st, B, H, new_len, d)
         for store, new in ((self.k_store, k_new), (self.v_store, v_new)):
             flat = new.transpose(1, 2).reshape(B * new_len, H, d)
             store.index_copy_(0, st.write_dst, flat.index_select(0, st.write_src))
@@ -355,9 +367,25 @@ class PagedLayerKVCache:
         self.batch.layer_done()
         return out[0], out[1]
 
+    def _append_int8(self, k_new, v_new, st, B, H, new_len, d):
+        from qwenmoe.infer.quant import dequantize_rows_int8, quantize_rows_int8
+
+        out = []
+        for store, scale, new in ((self.k_store, self.k_scale, k_new), (self.v_store, self.v_scale, v_new)):
+            flat = new.transpose(1, 2).reshape(B * new_len, H, d).index_select(0, st.write_src)
+            codes, s = quantize_rows_int8(flat)
+            store.index_copy_(0, st.write_dst, codes)
+            scale.index_copy_(0, st.write_dst, s)
+            q = store.index_select(0, st.gather_idx).view(B, st.width, H, d)
+            sc = scale.index_select(0, st.gather_idx).view(B, st.width, H)
+            out.append(dequantize_rows_int8(q, sc, self.dtype).permute(0, 2, 1, 3))
+        self.batch.layer_done()
+        return out[0], out[1]
+
     def copy_block(self, src: int, dst: int) -> None:
         bs = self.batch.pool.block_size
-        for store in (self.k_store, self.v_store):
+        stores = [self.k_store, self.v_store] + ([self.k_scale, self.v_scale] if self.kv_quant == "int8" else [])
+        for store in stores:
             store[dst * bs:(dst + 1) * bs] = store[src * bs:(src + 1) * bs]
 
     @property
@@ -366,25 +394,47 @@ class PagedLayerKVCache:
 
     @property
     def nbytes(self) -> int:
-        """Bytes of the blocks currently allocated (what this layer holds), not of the whole pool."""
-        token_bytes = 2 * self.n_kv_heads * self.head_dim * self.k_store.element_size()
+        """Bytes of the blocks currently allocated (what this layer holds), not of the whole pool. With int8: the codes
+        plus the fp16 scales."""
+        if self.kv_quant == "int8":
+            token_bytes = 2 * self.n_kv_heads * (self.head_dim * self.k_store.element_size() + self.k_scale.element_size())
+        else:
+            token_bytes = 2 * self.n_kv_heads * self.head_dim * self.k_store.element_size()
         return self.batch.pool.n_used * self.batch.pool.block_size * token_bytes
 
 
 class PagedLatentKVCache:
-    """One MLA layer's latent and shared RoPE key in blocks. Same protocol as `LatentKVCache`."""
+    """One MLA layer's latent and shared RoPE key in blocks. Same protocol as `LatentKVCache`. `kv_quant="int8"` (task 16):
+    int8 codes with one fp16 scale per token for the latent and one for the RoPE key."""
 
-    def __init__(self, batch: PagedBatch, latent_dim: int, rope_dim: int, dtype: torch.dtype):
-        self.batch, self.latent_dim, self.rope_dim = batch, latent_dim, rope_dim
+    def __init__(self, batch: PagedBatch, latent_dim: int, rope_dim: int, dtype: torch.dtype, kv_quant: str = "none"):
+        if kv_quant not in ("none", "int8"):
+            raise ValueError(f"kv_quant must be 'none' or 'int8', got {kv_quant!r}")
+        self.batch, self.latent_dim, self.rope_dim, self.kv_quant, self.dtype = batch, latent_dim, rope_dim, kv_quant, dtype
         slots = batch.pool.num_blocks * batch.pool.block_size + 1
-        self.c_store = torch.zeros((slots, latent_dim), dtype=dtype, device=batch.device)
-        self.r_store = torch.zeros((slots, rope_dim), dtype=dtype, device=batch.device)
+        store_dtype = torch.int8 if kv_quant == "int8" else dtype
+        self.c_store = torch.zeros((slots, latent_dim), dtype=store_dtype, device=batch.device)
+        self.r_store = torch.zeros((slots, rope_dim), dtype=store_dtype, device=batch.device)
+        if kv_quant == "int8":
+            self.c_scale = torch.zeros((slots,), dtype=torch.float16, device=batch.device)
+            self.r_scale = torch.zeros((slots,), dtype=torch.float16, device=batch.device)
 
     def append(self, c_kv_new: torch.Tensor, k_rope_new: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """`c_kv_new`: `(batch, new_len, latent_dim)`; `k_rope_new`: `(batch, 1, new_len, rope_dim)`.
         Returns `(batch, T, latent_dim)` and `(batch, 1, T, rope_dim)`."""
         B, new_len, _ = c_kv_new.shape
         st = self.batch.take(new_len)
+        if self.kv_quant == "int8":
+            from qwenmoe.infer.quant import dequantize_rows_int8, quantize_rows_int8
+
+            got = []
+            for store, scale, new in ((self.c_store, self.c_scale, c_kv_new), (self.r_store, self.r_scale, k_rope_new)):
+                codes, s = quantize_rows_int8(new.reshape(B * new_len, -1).index_select(0, st.write_src))
+                store.index_copy_(0, st.write_dst, codes)
+                scale.index_copy_(0, st.write_dst, s)
+                got.append(dequantize_rows_int8(store.index_select(0, st.gather_idx), scale.index_select(0, st.gather_idx), self.dtype))
+            self.batch.layer_done()
+            return got[0].view(B, st.width, self.latent_dim), got[1].view(B, st.width, self.rope_dim).unsqueeze(1)
         self.c_store.index_copy_(0, st.write_dst, c_kv_new.reshape(B * new_len, -1).index_select(0, st.write_src))
         self.r_store.index_copy_(0, st.write_dst, k_rope_new.reshape(B * new_len, -1).index_select(0, st.write_src))
         c = self.c_store.index_select(0, st.gather_idx).view(B, st.width, self.latent_dim)
@@ -394,7 +444,8 @@ class PagedLatentKVCache:
 
     def copy_block(self, src: int, dst: int) -> None:
         bs = self.batch.pool.block_size
-        for store in (self.c_store, self.r_store):
+        stores = [self.c_store, self.r_store] + ([self.c_scale, self.r_scale] if self.kv_quant == "int8" else [])
+        for store in stores:
             store[dst * bs:(dst + 1) * bs] = store[src * bs:(src + 1) * bs]
 
     @property
@@ -403,11 +454,15 @@ class PagedLatentKVCache:
 
     @property
     def nbytes(self) -> int:
-        token_bytes = (self.latent_dim + self.rope_dim) * self.c_store.element_size()
+        if self.kv_quant == "int8":
+            token_bytes = (self.latent_dim + self.rope_dim) * self.c_store.element_size() + 2 * self.c_scale.element_size()
+        else:
+            token_bytes = (self.latent_dim + self.rope_dim) * self.c_store.element_size()
         return self.batch.pool.n_used * self.batch.pool.block_size * token_bytes
 
 
-def build_paged_attn_caches(attns: list[nn.Module], pool: BlockPool, n_rows: int, device, dtype) -> list[PagedLayerKVCache | PagedLatentKVCache]:
+def build_paged_attn_caches(attns: list[nn.Module], pool: BlockPool, n_rows: int, device, dtype,
+                            kv_quant: str = "none") -> list[PagedLayerKVCache | PagedLatentKVCache]:
     """One paged cache per attention module in `attns`, sharing one `PagedBatch` of `n_rows` block tables. Split out of
     `build_paged_kv_cache` (task 14) so that the MTP head's own attention, which is not a block of the model, gets a
     cache the same way."""
@@ -415,20 +470,21 @@ def build_paged_attn_caches(attns: list[nn.Module], pool: BlockPool, n_rows: int
     caches: list[PagedLayerKVCache | PagedLatentKVCache] = []
     for attn in attns:
         if isinstance(attn, MLAAttention):
-            caches.append(PagedLatentKVCache(batch, attn.latent_dim, attn.rope_head_dim, dtype))
+            caches.append(PagedLatentKVCache(batch, attn.latent_dim, attn.rope_head_dim, dtype, kv_quant))
         else:
-            caches.append(PagedLayerKVCache(batch, attn.n_kv_heads, attn.head_dim, dtype))
+            caches.append(PagedLayerKVCache(batch, attn.n_kv_heads, attn.head_dim, dtype, kv_quant))
     pool.block_copier = lambda src, dst: [c.copy_block(src, dst) for c in caches]     # copy-on-write copies a block in every layer
     return caches
 
 
-def build_paged_kv_cache(model: nn.Module, pool: BlockPool, n_rows: int) -> list[PagedLayerKVCache | PagedLatentKVCache]:
+def build_paged_kv_cache(model: nn.Module, pool: BlockPool, n_rows: int,
+                         kv_quant: str = "none") -> list[PagedLayerKVCache | PagedLatentKVCache]:
     """One paged cache per transformer block, all sharing one `PagedBatch` of `n_rows` block tables
     (reachable as `caches[0].batch`). Storage is allocated now, on the model's device and dtype, so the
     hot loop never allocates. Pass the list to `QwenMoEModel.forward(..., kv_caches=...)`, and call
     `caches[0].batch.release()` when done to return the blocks."""
     param = next(model.parameters())
-    return build_paged_attn_caches([block.attn for block in model.blocks], pool, n_rows, param.device, param.dtype)
+    return build_paged_attn_caches([block.attn for block in model.blocks], pool, n_rows, param.device, param.dtype, kv_quant)
 
 
 def chunk_inputs(starts: list[int], counts: list[int], device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:

@@ -33,6 +33,7 @@ from qwenmoe.infer.bench import Clock, MonotonicClock
 from qwenmoe.infer.paged_cache import BlockPool, OutOfBlocks, build_paged_kv_cache, chunk_inputs
 from qwenmoe.infer.prefix_cache import PrefixCache
 from qwenmoe.infer.request import Request, SamplingParams
+from qwenmoe.infer.quant import quantize_model
 from qwenmoe.infer.scheduler import Scheduler
 from qwenmoe.infer.speculative import MTPDrafter, NgramDrafter, commit_greedy, commit_sampled
 from qwenmoe.infer.streaming import TokenStream
@@ -58,12 +59,14 @@ class PagedRunner:
     """Runs the real model with every request's KV in a shared `BlockPool` (task 9's paged cache).
 
     `capture_hidden` (task 14, off by default): keep the trunk's hidden states of the last forward in `last_hidden`,
-    `(rows, width, d_model)` with the same left padding as the tokens, for an MTP drafter."""
+    `(rows, width, d_model)` with the same left padding as the tokens, for an MTP drafter.
 
-    def __init__(self, model: QwenMoEModel, pool: BlockPool, capture_hidden: bool = False):
+    `kv_quant` (task 16, `"none"` by default): `"int8"` stores the paged KV cache as int8 codes plus fp16 scales."""
+
+    def __init__(self, model: QwenMoEModel, pool: BlockPool, capture_hidden: bool = False, kv_quant: str = "none"):
         self.model, self.pool = model.eval(), pool
         self.device = next(model.parameters()).device
-        self.caches = build_paged_kv_cache(model, pool, 1)          # storage is allocated once; the rows change every call
+        self.caches = build_paged_kv_cache(model, pool, 1, kv_quant)    # storage is allocated once; the rows change every call
         self.batch = self.caches[0].batch
         self.capture_hidden = capture_hidden
         self.last_hidden: torch.Tensor | None = None
@@ -151,6 +154,7 @@ class Engine:
         self.scheduler = Scheduler(config, pool, max_seq_len)
         self.requests: dict[int, Request] = {}
         self.stats: list[dict] = []
+        self.quant_report = None                                   # set by from_model when config.weight_quant converts the model
         self._sink = stats_sink
         self._next_id = 0
         self.iteration = 0
@@ -159,12 +163,19 @@ class Engine:
     def from_model(cls, model: QwenMoEModel, config: EngineConfig, clock: Clock | None = None,
                    stats_sink: Callable[[dict], None] | None = None, tokenizer=None, drafter=None) -> "Engine":
         config.check_fits(model.config)
+        quant_report = None
+        if config.weight_quant != "none":
+            # task 16: convert a deep copy (the caller's model is not touched). Callers who cannot afford two copies convert in
+            # place with `quantize_model(..., inplace=True)` first and leave `weight_quant` at "none".
+            model, quant_report = quantize_model(model, 8 if config.weight_quant == "int8" else 4, config.quant_group_size)
         pool = BlockPool(config.num_blocks, config.block_size)
         if config.speculative != "off" and drafter is None:
             drafter = NgramDrafter() if config.speculative == "ngram" else MTPDrafter(model, config.num_blocks, config.block_size)
         capture = config.speculative != "off" and drafter.needs_hidden
-        return cls(PagedRunner(model, pool, capture_hidden=capture), pool, config, model.config.max_seq_len, clock, stats_sink,
-                   tokenizer, drafter)
+        eng = cls(PagedRunner(model, pool, capture_hidden=capture, kv_quant=config.kv_quant), pool, config, model.config.max_seq_len,
+                  clock, stats_sink, tokenizer, drafter)
+        eng.quant_report = quant_report                             # None unless config.weight_quant converted the model
+        return eng
 
     # ---- the client side -----------------------------------------------------------------
     def add_request(self, prompt_ids: list[int], params: SamplingParams | None = None, *, arrival_time: float | None = None,

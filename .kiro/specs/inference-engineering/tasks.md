@@ -267,7 +267,7 @@
 
 ## Phase 3 - Production shape (syllabus weeks 9-10)
 
-- [ ] 16. Quantization
+- [x] 16. Quantization
   - `qwenmoe/infer/quant.py`: `QuantLinear` (int8, int4 packed, per-group
     scales), the converter and its allow-list (router, norms, embeddings
     excluded), int8 KV cache. `scripts/quantize.py`. Off by default.

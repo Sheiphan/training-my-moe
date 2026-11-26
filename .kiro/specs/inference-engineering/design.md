@@ -20,8 +20,11 @@ Governing constraints:
 2. **Default path unchanged.** Existing signatures, defaults and numerics
    are untouched. Each hook added to an existing module is an optional
    argument whose default reproduces today's output `torch.equal`.
-3. **Trace parity.** `forward_with_trace` is not extended. Paged, ragged
-   and quantized variants raise `NotImplementedError` from the trace path.
+3. **Trace parity.** `forward_with_trace` is not extended. Paged and ragged
+   variants raise `NotImplementedError` from the trace path. (A *weight*-quantized
+   model needs no exception: `QuantLinear.weight` is the dequantized matrix, so the
+   explicit path runs unchanged and a test checks it against the fast path; the
+   int8 KV cache lives in the paged cache, which the trace path never uses.)
 4. **A synchronous core.** `Engine.step()` is a plain, deterministic
    function of the engine state. Threads, asyncio and HTTP wrap it and never
    contain scheduling logic, so the scheduler is unit-testable with a fake
@@ -576,5 +579,15 @@ blocks already promised to prompts in flight. With it off the scheduler takes th
 - Off by default: `speculative="off"` builds no drafter and the per-iteration record is the old one.
 - Not built: a draft *model*, Medusa/EAGLE heads, a chain of MTP heads of depth > 1, adaptive draft length (the measurements say it is the first thing to add: sampled decoding with an n-gram drafter at 3-10% acceptance loses 15-35%), tree verification,
   a batched sampler for the verify rows.
+
+**Quantization (task 16, [061](../../../journey_of_a_model/inference-engineering/061-quantization.md)).**
+- `QuantLinear` keeps int8 codes (or two int4 codes per `uint8`) and one fp16 scale per group of `quant_group_size` input features. Its `.weight` is a **property** returning the dequantized matrix, so `MoELayer`'s batched dispatch (which stacks `expert.w_gate.weight`),
+  the trace path and everything else that reads `.weight` work unchanged: nothing in `model/` knows quantization exists, so with it off every path is the old one by construction.
+- The codes are computed from the scale **as stored** (after rounding it to fp16), so `|w - q*s| <= s/2` holds for the scale the dequantizer uses. The symmetric code range is `[-q_max, q_max]` (127 / 7); the one unused int4 code costs one level.
+- The allow-list is by attribute name (`w_q w_k w_v w_o`, the MLA projections, `w_gate w_up w_down w_1 w_2`, `lm_head`); the router (`gate`), norms, the embedding and the MTP heads are never converted, and `quantize_model` reports every `nn.Linear` it kept and why. A group size that does not
+  divide a layer is an error naming the layer. The tied LM head is quantized as a separate copy: the embedding table stays full precision.
+- `Engine.from_model` converts a **deep copy** when `weight_quant != "none"`; a caller who cannot afford two models calls `quantize_model(..., inplace=True)` first. `kv_quant="int8"` is in the paged cache classes: one fp16 scale per (token, head) for keys and values, per token
+  for MLA's latent and RoPE key; `append` quantizes what it writes and returns the dequantized prefix. A row is quantized on its own, so the engine on an int8 cache stays row-independent (solo = batched = chunked = prefix-cached = preempted = speculative; tested).
+- **Dequantize-then-matmul, as designed: smaller, not faster.** Not built: a fused low-precision kernel, activation quantization (SmoothQuant, fp8), calibration-based methods (GPTQ, AWQ), a saved quantized checkpoint format, int4 KV.
 
 **Not built.** A Triton paged-attention kernel (no task builds one; task 19's comparison with a real engine shows what one buys), a single variable-length forward call for mixed iterations (still two calls), swapping to CPU.
