@@ -65,10 +65,10 @@ flowchart LR
 ## How it works
 
 - **One block table per sequence, shared by every layer;** one storage tensor per layer, indexed by block id.
-  ([`PagedBatch`](../qwenmoe/infer/paged_cache.py#L176) holds the tables and the step in flight.)
+  ([`PagedBatch`](../qwenmoe/infer/paged_cache.py#L250) holds the tables and the step in flight.)
 - **Only real tokens are stored.** In a left-padded prefill the padding columns are not written. `begin_step(new_len, counts)` says how
   many of each row's new columns are real (the last `counts[b]`), extends the tables, and builds the write and gather index tensors once
-  per forward pass on the CPU, then moves them in two transfers ([`begin_step`](../qwenmoe/infer/paged_cache.py#L208)).
+  per forward pass on the CPU, then moves them in two transfers ([`begin_step`](../qwenmoe/infer/paged_cache.py#L282)).
 - **The gather returns the contiguous cache's layout:** width `T = max row length`, each row's tokens in its last `n_b` columns,
   zeros before them (read from one extra, never-written slot). So `positions` and `attn_mask` from the engine are unchanged, and the
   pad columns are masked as before.

@@ -45,6 +45,7 @@ class Plan:
     decode: list[Request] = field(default_factory=list)      # one token each
     preempted: list[Request] = field(default_factory=list)
     retired: list[Request] = field(default_factory=list)
+    prefix_hit_tokens: int = 0                                  # tokens admitted requests took from the prefix cache this iteration
 
     @property
     def prefill_tokens(self) -> int:
@@ -79,6 +80,9 @@ class Scheduler:
             raise ValueError(
                 f"the pool holds {pool.num_blocks * pool.block_size} tokens, fewer than one full-length sequence ({max_seq_len})"
             )
+        if config.prefix_caching and pool.prefix_cache is None:
+            raise ValueError("prefix_caching needs a PrefixCache attached to the pool (PrefixCache(pool))")
+        self.cache = pool.prefix_cache if config.prefix_caching else None
         self.config, self.pool, self.max_seq_len = config, pool, max_seq_len
         self.waiting: list[Request] = []          # kept sorted by sort_key
         self.running: list[Request] = []
@@ -149,8 +153,11 @@ class Scheduler:
             seqs_left = self.config.max_num_seqs - len(plan.decode)
             tokens_left = self.config.max_num_batched_tokens - len(plan.decode)
             for r in list(self.waiting):
-                n = len(r.tokens)
-                blocks = -(-n // bs)
+                matched = self._match_prefix(r)                          # full blocks already computed by someone else
+                cached = len(matched) * bs
+                n = len(r.tokens) - cached                               # tokens this admission must compute
+                # new blocks, plus matched blocks that are idle (a revived block stops being allocatable)
+                blocks = -(-len(r.tokens) // bs) - len(matched) + sum(1 for b in matched if self.pool.refcount(b) == 0)
                 # an empty batch has nobody to protect, so the first admission needs no headroom (else a request
                 # that needs the whole pool could never run)
                 headroom = 0 if not plan.decode and not plan.prefill else self.config.block_headroom
@@ -158,7 +165,9 @@ class Scheduler:
                     break
                 self.waiting.remove(r)
                 r.block_table = BlockTable(self.pool)
+                r.block_table.adopt(matched)
                 r.block_table.extend(n)
+                self._note_hit(r, plan, matched)
                 r.scheduled_tokens = n
                 r.state = "running"
                 if r.first_scheduled_time is None:
@@ -170,6 +179,23 @@ class Scheduler:
                 seqs_left -= 1
                 tokens_left -= n
         return plan
+
+    # ---- prefix caching (task 12) ----------------------------------------------------------
+    def _match_prefix(self, r: Request) -> list[int]:
+        """Cached full blocks holding the start of `r`'s tokens. At least one token is always left to compute, because
+        the request's next token comes from the logits of its last position."""
+        if self.cache is None:
+            return []
+        return self.cache.lookup(r.tokens, (len(r.tokens) - 1) // self.pool.block_size)
+
+    def _note_hit(self, r: Request, plan: Plan, matched: list[int]) -> None:
+        bs = self.pool.block_size
+        r.num_computed_tokens = len(matched) * bs
+        r.n_cached_tokens = len(matched) * bs
+        r.n_registered_blocks = len(matched)
+        plan.prefix_hit_tokens += len(matched) * bs
+        if self.cache is not None:
+            self.cache.note_query(len(r.tokens), len(r.tokens) // bs, len(matched))
 
     # ---- chunked prefill (task 11) -------------------------------------------------------
     def _plan_chunked(self, plan: Plan, now: float) -> Plan:
@@ -211,14 +237,18 @@ class Scheduler:
             committed = sum(max(0, -(-len(x.tokens) // bs) - len(x.block_table.blocks))
                             for x in self.running if len(x.tokens) - x.num_computed_tokens > 1)
             for r in list(self.waiting):
-                total = len(r.tokens)
+                matched = self._match_prefix(r)
+                total = len(r.tokens) - len(matched) * bs                # tokens still to compute
                 first = min(total, chunk, tokens_left)
                 headroom = 0 if not self.running else self.config.block_headroom
-                if seqs_left < 1 or first < 1 or -(-total // bs) + headroom + committed > self.pool.n_free:
+                new_blocks = -(-len(r.tokens) // bs) - len(matched) + sum(1 for b in matched if self.pool.refcount(b) == 0)
+                if seqs_left < 1 or first < 1 or new_blocks + headroom + committed > self.pool.n_free:
                     break
                 self.waiting.remove(r)
                 r.block_table = BlockTable(self.pool)
+                r.block_table.adopt(matched)
                 r.block_table.extend(first)
+                self._note_hit(r, plan, matched)
                 r.scheduled_tokens = first
                 r.state = "running"
                 if r.first_scheduled_time is None:
@@ -227,7 +257,7 @@ class Scheduler:
                     r.n_recomputed_tokens += total
                 self.running.append(r)
                 plan.prefill.append(r)
-                committed += max(0, -(-total // bs) - len(r.block_table.blocks))
+                committed += max(0, -(-len(r.tokens) // bs) - len(r.block_table.blocks))
                 seqs_left -= 1
                 tokens_left -= first
         return plan
@@ -245,6 +275,7 @@ class Scheduler:
         self._free(r)
         r.num_computed_tokens = 0
         r.scheduled_tokens = 0
+        r.n_registered_blocks = 0
         r.state = "waiting"
         r.n_preemptions += 1
         self.running.remove(r)

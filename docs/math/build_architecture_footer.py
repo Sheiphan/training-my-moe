@@ -87,6 +87,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "PAGED": ("Paged KV cache: blocks, block tables, gather", 54, "infer", None),
     "ENGINE": ("Continuous-batching engine: scheduler, preemption", 55, "infer", None),
     "CHUNK": ("Chunked prefill: long prompts beside decode rows", 56, "infer", None),
+    "PREFIX": ("Prefix cache: chained block keys, verified hits, LRU", 57, "infer", None),
 }
 
 GROUPS = [
@@ -146,6 +147,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("PAGED", "ENGINE", "one block table per request", DOT, None), ("BATCHGEN", "ENGINE", "static -> continuous", DOT, None),
     ("PADMASK", "ENGINE", "ragged decode rows", DOT, None),
     ("ENGINE", "CHUNK", "same scheduler, smaller steps", DOT, None), ("PAGED", "CHUNK", "chunks write into blocks", DOT, None),
+    ("PAGED", "PREFIX", "shares full blocks", DOT, None), ("CHUNK", "PREFIX", "prefill starts at any token", DOT, None),
+    ("ENGINE", "PREFIX", "admission looks up a prefix", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -279,6 +282,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     56: ("Chunked prefill", "a long prompt split into chunks beside decode rows (scheduler arithmetic), chunk and block boundaries, a two-parameter cost model of an iteration, and why a p99 over all gaps can get worse while the worst gap improves",
          "qwenmoe/infer/scheduler.py, qwenmoe/infer/engine.py",
          "**Reuses 055's scheduler and engine, 054's paged cache and 049's host-bound versus device-bound split**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    57: ("Prefix caching", "chained block keys and why a block's key includes its parent, verified hits and forced collisions, what a hit saves (the cap, idle blocks a hit revives), the exact maximum a shared-prefix workload can save, and how release order decides what eviction strands",
+         "qwenmoe/infer/prefix_cache.py, qwenmoe/infer/paged_cache.py",
+         "**Reuses 054's block pool, 055's scheduler, 056's prefill-from-any-token and its cost model**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
 }
 
 
@@ -342,6 +348,7 @@ REFS: dict[str, tuple[str, str]] = {
     "PAGED": ("qwenmoe/infer/paged_cache.py", r"^class BlockPool"),
     "ENGINE": ("qwenmoe/infer/engine.py", r"^class Engine"),
     "CHUNK": ("qwenmoe/infer/scheduler.py", r"^    def _plan_chunked"),
+    "PREFIX": ("qwenmoe/infer/prefix_cache.py", r"^class PrefixCache"),
 }
 ROOT = HERE.parent.parent
 
@@ -436,6 +443,7 @@ STEPS: dict[str, str] = {
     "PAGED": r"^## Part 1 — Internal fragmentation",
     "ENGINE": r"^## Part 2 — Admission and preemption",
     "CHUNK": r"^## Part 1 — A long prompt in chunks",
+    "PREFIX": r"^## Part 1 — A block's key includes its parent",
 }
 
 
@@ -491,7 +499,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-056): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-057): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model", "#fecdd3", "#be123c"),
 ]
 
 

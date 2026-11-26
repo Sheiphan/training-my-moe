@@ -8,8 +8,8 @@
 
 ## TL;DR
 
-- **What was built.** `EngineConfig(chunked_prefill=True, prefill_chunk_tokens=c)` (off by default): the scheduler ([`_plan_chunked`](../qwenmoe/infer/scheduler.py#L175)) computes at most `c` tokens of a
-  prompt per iteration and mixes those chunks with everyone else's decode rows; the runner ([`PagedRunner.prefill`](../qwenmoe/infer/engine.py#L63)) computes a chunk that attends to the chunks before it; the engine
+- **What was built.** `EngineConfig(chunked_prefill=True, prefill_chunk_tokens=c)` (off by default): the scheduler ([`_plan_chunked`](../qwenmoe/infer/scheduler.py#L201)) computes at most `c` tokens of a
+  prompt per iteration and mixes those chunks with everyone else's decode rows; the runner ([`PagedRunner.prefill`](../qwenmoe/infer/engine.py#L64)) computes a chunk that attends to the chunks before it; the engine
   samples a token only when a chunk reaches the end of the request's tokens. The unchunked path is untouched: every task 10 test still passes, and a test pins that the chunk size is ignored when it is off.
 - **The idea that keeps it small.** A request always has *uncomputed tokens*. A decode step is the case where one is left; a prefill chunk is the case where many are. Decode rows are never starved: a
   prefilling request may use only the budget the decode rows still queued behind it do not need.

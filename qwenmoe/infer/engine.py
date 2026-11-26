@@ -30,6 +30,7 @@ import torch
 from qwenmoe.config import EngineConfig
 from qwenmoe.infer.bench import Clock, MonotonicClock
 from qwenmoe.infer.paged_cache import BlockPool, build_paged_kv_cache
+from qwenmoe.infer.prefix_cache import PrefixCache
 from qwenmoe.infer.request import Request, SamplingParams
 from qwenmoe.infer.scheduler import Scheduler
 from qwenmoe.model.attention import build_padding_mask
@@ -107,6 +108,9 @@ class Engine:
                  stats_sink: Callable[[dict], None] | None = None):
         self.runner, self.pool, self.config, self.max_seq_len = runner, pool, config, max_seq_len
         self.clock = clock or MonotonicClock()
+        if config.prefix_caching and pool.prefix_cache is None:
+            PrefixCache(pool)                                      # attaches itself to the pool
+        self.prefix_cache = pool.prefix_cache if config.prefix_caching else None
         self.scheduler = Scheduler(config, pool, max_seq_len)
         self.requests: dict[int, Request] = {}
         self.stats: list[dict] = []
@@ -165,13 +169,16 @@ class Engine:
                 n_finished += self._emit([plan.prefill[i] for i in keep], logits[keep], events)
         if plan.decode:
             n_finished += self._emit(plan.decode, self.runner.decode(plan.decode), events)
+        if self.prefix_cache is not None:
+            for r in plan.prefill + plan.decode:
+                self._register_blocks(r)                           # blocks the forward just completed become cache entries
         if not plan.is_empty or plan.retired or plan.preempted:
             self.iteration += 1
             self._record({
                 "iteration": self.iteration, "time": now, "running": len(self.scheduler.running),
                 "waiting": len(self.scheduler.waiting), "prefill_requests": len(plan.prefill),
                 "prefill_tokens": plan.prefill_tokens, "partial_prefills": n_partial,
-                "decode_tokens": len(plan.decode),
+                "decode_tokens": len(plan.decode), "prefix_hit_tokens": plan.prefix_hit_tokens,
                 "batched_tokens": plan.batched_tokens, "blocks_used": self.pool.n_used, "blocks_total": self.pool.num_blocks,
                 "block_fragmentation": round(self.pool.fragmentation, 6), "preemptions": len(plan.preempted),
                 "preempted_ids": [r.id for r in plan.preempted], "retired": len(plan.retired), "finished": n_finished})
@@ -217,6 +224,19 @@ class Engine:
         if len(r.prompt_ids) + len(r.output_ids) >= self.max_seq_len:      # generate() stops at max_seq_len too
             return "context"
         return None
+
+    def _register_blocks(self, r: Request) -> None:
+        """Register every full block of `r` whose keys and values have been written and that is not registered yet."""
+        table, bs = r.block_table, self.pool.block_size
+        if table is None:
+            return
+        for i in range(r.n_registered_blocks, table.length // bs):
+            self.prefix_cache.register(table.blocks[i], table.blocks[i - 1] if i else None, r.tokens[i * bs:(i + 1) * bs])
+        r.n_registered_blocks = table.length // bs
+
+    def prefix_stats(self) -> dict:
+        """Hit rates over tokens and full blocks, and the cache's size (Requirement 4.5). Empty if caching is off."""
+        return self.prefix_cache.stats() if self.prefix_cache is not None else {}
 
     def _record(self, row: dict) -> None:
         self.stats.append(row)

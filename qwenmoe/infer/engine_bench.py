@@ -106,6 +106,7 @@ def run_engine_workload(workload: Workload, engine: Engine, corpus_ids: Sequence
         "preempted_requests": sum(1 for _, r in by_request.values() if r.n_preemptions),
         "recomputed_tokens": sum(r.n_recomputed_tokens for _, r in by_request.values()),
         "prefill_tokens_total": sum(st["prefill_tokens"] for st in stats),
+        "prefix": engine.prefix_stats(),
     }
     return records, info
 

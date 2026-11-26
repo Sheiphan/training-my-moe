@@ -72,6 +72,8 @@ class Request:
     block_table: BlockTable | None = None
     num_computed_tokens: int = 0          # tokens whose keys/values are in the cache
     scheduled_tokens: int = 0             # tokens the scheduler gave it THIS iteration (1 = a decode step; more = a prefill chunk)
+    n_registered_blocks: int = 0          # leading full blocks already in the prefix cache (task 12)
+    n_cached_tokens: int = 0              # tokens its last admission got from the prefix cache instead of computing
     finish_reason: str | None = None      # length | context | stop | cancelled | timeout
     # the timeline the benchmark reads
     first_scheduled_time: float | None = None

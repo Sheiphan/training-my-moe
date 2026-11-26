@@ -56,7 +56,7 @@ The real `generate_batch` reports exactly these. The engine pushed $19$ slots th
 
 ## Part 2 — Admission and preemption (HAND, then the real scheduler)
 
-`Scheduler.schedule(now)` does four things in order ([scheduler.py:113](../../qwenmoe/infer/scheduler.py#L113)): (0–1) abort timed-out
+`Scheduler.schedule(now)` does four things in order ([scheduler.py:117](../../qwenmoe/infer/scheduler.py#L117)): (0–1) abort timed-out
 requests and retire finished or aborted ones, freeing their blocks; (2) give every running request the slot for the token it feeds,
 **preempting** when the pool is empty; (3) admit waiting requests in order while `max_num_seqs`, `max_num_batched_tokens` and the pool
 allow (strict FCFS: the first that does not fit stops the scan; none is admitted in an iteration that evicted someone); (4) return the plan.
@@ -246,7 +246,7 @@ so it is valid but not reproducible; per-request seeds are task 13.
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:105`](../../qwenmoe/infer/engine.py#L105) |
+| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:106`](../../qwenmoe/infer/engine.py#L106) |
 
 **Verified by:** [`verify_055_continuous_batching.py`](verify_055_continuous_batching.py) (`uv run python docs/math/verify_055_continuous_batching.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -254,7 +254,7 @@ so it is valid but not reproducible; per-request seeds are task 13.
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-056). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-057). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

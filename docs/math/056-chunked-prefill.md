@@ -192,7 +192,7 @@ gaps measures how *often* it stalls as much as how badly. The honest measures ar
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [055 Continuous batching](055-continuous-batching.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [055 Continuous batching](055-continuous-batching.md) · next: [057 Prefix caching](057-prefix-caching.md) →
 
 **This doc adds to the architecture:** a long prompt split into chunks beside decode rows (scheduler arithmetic), chunk and block boundaries, a two-parameter cost model of an iteration, and why a p99 over all gaps can get worse while the worst gap improves. (Code: `qwenmoe/infer/scheduler.py, qwenmoe/infer/engine.py`.)
 
@@ -200,7 +200,7 @@ gaps measures how *often* it stalls as much as how badly. The honest measures ar
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Chunked prefill: long prompts beside decode rows | [056 · Part 1 — A long prompt in chunks, beside decoding...](056-chunked-prefill.md#part-1--a-long-prompt-in-chunks-beside-decoding-requests-hand) | [journal 056](../../journey_of_a_model/056-chunked-prefill.md) | [`qwenmoe/infer/scheduler.py:175`](../../qwenmoe/infer/scheduler.py#L175) |
+| Chunked prefill: long prompts beside decode rows | [056 · Part 1 — A long prompt in chunks, beside decoding...](056-chunked-prefill.md#part-1--a-long-prompt-in-chunks-beside-decoding-requests-hand) | [journal 056](../../journey_of_a_model/056-chunked-prefill.md) | [`qwenmoe/infer/scheduler.py:201`](../../qwenmoe/infer/scheduler.py#L201) |
 
 **Verified by:** [`verify_056_chunked_prefill.py`](verify_056_chunked_prefill.py) (`uv run python docs/math/verify_056_chunked_prefill.py`); latest results in [verify-status.md](verify-status.md).
 
@@ -208,7 +208,7 @@ gaps measures how *often* it stalls as much as how badly. The honest measures ar
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-056). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-057). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

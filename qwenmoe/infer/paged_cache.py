@@ -23,6 +23,7 @@ Block ids are shared across layers: one block table per sequence, one storage te
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import torch
@@ -48,14 +49,58 @@ class BlockPool:
         self._free_ids = list(range(num_blocks - 1, -1, -1))     # pop() yields 0, 1, 2, ...
         self._refs = [0] * num_blocks
         self._live_tokens = 0
+        # prefix caching (task 12): a block registered in a prefix cache that nobody holds any more stays RESIDENT (its keys
+        # and values are still valid) in `_evictable`, oldest release first, and is reclaimed only when `allocate` finds the
+        # free list empty. Blocks in `_evictable` count as free, because they can be allocated at any time.
+        self._registered: set[int] = set()
+        self._evictable: "OrderedDict[int, None]" = OrderedDict()
+        # Release order matters for the cache: blocks go idle in the order they are released, and the idle block released first is
+        # evicted first. Releasing a chain ROOT first makes the root the oldest, so the first eviction strands every descendant
+        # (they stay resident but no lookup can reach them). Leaf first evicts the leaf, and the shared prefix survives longest.
+        # `False` reproduces the first version of this module, kept so the difference can be measured (math doc 057, Part 5).
+        self.release_leaf_first = True
+        self.prefix_cache = None                                  # set by PrefixCache: told when a block is evicted
+        self.block_copier = None                                  # set by build_paged_kv_cache: copies one block in every layer
+        self.evictions = 0
 
     # ---- allocation -------------------------------------------------------------------------
     def allocate(self) -> int:
-        if not self._free_ids:
+        if self._free_ids:
+            block = self._free_ids.pop()
+        elif self._evictable:
+            block, _ = self._evictable.popitem(last=False)        # the least recently released idle cached block
+            self._registered.discard(block)
+            self.evictions += 1
+            if self.prefix_cache is not None:
+                self.prefix_cache.forget(block)
+        else:
             raise OutOfBlocks(f"all {self.num_blocks} blocks (block_size {self.block_size}) are in use")
-        block = self._free_ids.pop()
         self._refs[block] = 1
         return block
+
+    def acquire(self, block: int) -> None:
+        """A cache hit: take a reference on a registered block, reviving it if it was idle (refcount 0, evictable)."""
+        if block not in self._registered:
+            raise ValueError(f"block {block} is not registered in a prefix cache")
+        if self._refs[block] == 0:
+            del self._evictable[block]
+        self._refs[block] += 1
+
+    def mark_registered(self, block: int) -> None:
+        self._require_used(block)
+        self._registered.add(block)
+
+    def is_registered(self, block: int) -> bool:
+        return block in self._registered
+
+    def needs_copy_on_write(self, block: int) -> bool:
+        """A block that is shared, or registered (so other requests may still look it up), must not be written."""
+        return self._refs[block] > 1 or block in self._registered
+
+    def copy_block(self, src: int, dst: int) -> None:
+        if self.block_copier is None:
+            raise RuntimeError("no block copier: the pool has no per-layer storage attached")
+        self.block_copier(src, dst)
 
     def ref(self, block: int) -> None:
         """One more holder of `block` (prefix sharing, task 11)."""
@@ -67,7 +112,10 @@ class BlockPool:
         self._require_used(block)
         self._refs[block] -= 1
         if self._refs[block] == 0:
-            self._free_ids.append(block)
+            if block in self._registered:
+                self._evictable[block] = None                     # stays resident: still a valid cache entry
+            else:
+                self._free_ids.append(block)
         return self._refs[block]
 
     def free(self, block: int) -> None:
@@ -86,11 +134,17 @@ class BlockPool:
     # ---- figures ----------------------------------------------------------------------------
     @property
     def n_used(self) -> int:
-        return self.num_blocks - len(self._free_ids)
+        """Blocks somebody holds (refcount > 0)."""
+        return self.num_blocks - self.n_free
 
     @property
     def n_free(self) -> int:
-        return len(self._free_ids)
+        """Blocks `allocate` can hand out: the free list plus idle cached blocks it may evict."""
+        return len(self._free_ids) + len(self._evictable)
+
+    @property
+    def n_idle_cached(self) -> int:
+        return len(self._evictable)
 
     def refcount(self, block: int) -> int:
         return self._refs[block]
@@ -125,6 +179,16 @@ class BlockTable:
         self.blocks: list[int] = []
         self.length = 0
 
+    def adopt(self, blocks: list[int]) -> None:
+        """Start this (empty) table from cached full blocks: a reference is taken on each, nothing is copied."""
+        if self.blocks or self.length:
+            raise RuntimeError("adopt needs an empty table")
+        for block in blocks:
+            self.pool.acquire(block)
+        self.blocks = list(blocks)
+        self.length = len(blocks) * self.pool.block_size
+        self.pool.note_live(self.length)
+
     def slot(self, p: int) -> int:
         """Flat token-slot index of position `p` in a per-layer storage tensor."""
         if not 0 <= p < self.length:
@@ -139,8 +203,17 @@ class BlockTable:
             raise ValueError("n must be >= 0")
         bs = self.pool.block_size
         need = -(-(self.length + n) // bs) - len(self.blocks)
-        if need > self.pool.n_free:
-            raise OutOfBlocks(f"need {need} more block(s), {self.pool.n_free} free")
+        # copy-on-write: writing into a half-full last block that is shared or registered would change what other
+        # requests (or a later cache hit) read, so it is copied first; that takes one block more
+        cow = n > 0 and self.length % bs != 0 and self.pool.needs_copy_on_write(self.blocks[-1])
+        if need + (1 if cow else 0) > self.pool.n_free:
+            raise OutOfBlocks(f"need {need + (1 if cow else 0)} more block(s), {self.pool.n_free} free")
+        if cow:
+            old = self.blocks[-1]
+            new = self.pool.allocate()
+            self.pool.copy_block(old, new)
+            self.blocks[-1] = new
+            self.pool.unref(old)
         for _ in range(need):
             self.blocks.append(self.pool.allocate())
         start = self.length
@@ -153,7 +226,8 @@ class BlockTable:
         if not 0 <= n <= self.length:
             raise ValueError(f"cannot truncate a table of length {self.length} to {n}")
         keep = -(-n // self.pool.block_size)
-        for block in self.blocks[keep:]:
+        released = self.blocks[keep:]
+        for block in (reversed(released) if self.pool.release_leaf_first else released):
             self.pool.unref(block)
         del self.blocks[keep:]
         self.pool.note_live(n - self.length)
@@ -281,6 +355,11 @@ class PagedLayerKVCache:
         self.batch.layer_done()
         return out[0], out[1]
 
+    def copy_block(self, src: int, dst: int) -> None:
+        bs = self.batch.pool.block_size
+        for store in (self.k_store, self.v_store):
+            store[dst * bs:(dst + 1) * bs] = store[src * bs:(src + 1) * bs]
+
     @property
     def length(self) -> int:
         return self.batch.max_length
@@ -313,6 +392,11 @@ class PagedLatentKVCache:
         self.batch.layer_done()
         return c, r.unsqueeze(1)
 
+    def copy_block(self, src: int, dst: int) -> None:
+        bs = self.batch.pool.block_size
+        for store in (self.c_store, self.r_store):
+            store[dst * bs:(dst + 1) * bs] = store[src * bs:(src + 1) * bs]
+
     @property
     def length(self) -> int:
         return self.batch.max_length
@@ -337,4 +421,5 @@ def build_paged_kv_cache(model: nn.Module, pool: BlockPool, n_rows: int) -> list
             caches.append(PagedLatentKVCache(batch, attn.latent_dim, attn.rope_head_dim, param.dtype))
         else:
             caches.append(PagedLayerKVCache(batch, attn.n_kv_heads, attn.head_dim, param.dtype))
+    pool.block_copier = lambda src, dst: [c.copy_block(src, dst) for c in caches]     # copy-on-write copies a block in every layer
     return caches

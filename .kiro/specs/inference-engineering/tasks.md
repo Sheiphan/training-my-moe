@@ -213,7 +213,7 @@
     slower long-prompt TTFT) with measured numbers.
   - Syllabus week 7. _Requirements: 5.4, 5.6_
 
-- [ ] 12. Prefix caching
+- [x] 12. Prefix caching
   - `qwenmoe/infer/prefix_cache.py`: chained block hashes, hit verified
     against stored token ids, refcounts, copy-on-write on a shared partial
     block, LRU of zero-ref blocks, hit-rate counters. Off by default.
