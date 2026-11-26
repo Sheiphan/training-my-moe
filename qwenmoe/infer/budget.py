@@ -17,7 +17,7 @@ The picture it computes. Decoding one token for each of `B` sequences needs:
 The weights are read once per step no matter how big `B` is, so batching
 amortizes them. The KV cache is read once *per sequence*, so batching does
 not amortize it. That asymmetry is the whole story of decode: see
-`docs/math/047-kv-budget-and-the-roofline.md` for the derivations.
+`docs/math/inference-engineering/047-kv-budget-and-the-roofline.md` for the derivations.
 
 Two things here are specific to *this* model and are easy to get wrong:
 

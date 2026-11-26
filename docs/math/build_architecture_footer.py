@@ -14,6 +14,7 @@ in place on every run. Nothing outside the markers is ever touched.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -353,7 +354,18 @@ REFS: dict[str, tuple[str, str]] = {
 ROOT = HERE.parent.parent
 
 ORDER = sorted(DOCS)
-VERIFY = {n: sorted(p.name for p in HERE.glob(f"verify_{n:03d}_*.py"))[0] for n in DOCS}
+VERIFY = {n: sorted(p.name for p in HERE.glob(f"*/verify_{n:03d}_*.py"))[0] for n in DOCS}
+
+
+def spec_of(n: int) -> str:
+    """The folder a numbered entry lives in, named after the spec in .kiro/specs/ that it belongs to.
+    Entries 039-045 (real data, long runs, the H100) have no spec of their own; they continue moe-modernization."""
+    return "qwen-moe-from-scratch" if n <= 16 else "moe-modernization" if n <= 45 else "inference-engineering"
+
+
+def rel(page_dir: Path, target: Path) -> str:
+    """Relative link from a page in `page_dir` to `target`."""
+    return os.path.relpath(target, page_dir)
 
 
 
@@ -372,36 +384,44 @@ def code_ref(node: str) -> tuple[str, int] | None:
 
 
 def journal_file(n: int) -> str:
-    m = sorted((ROOT / "journey_of_a_model").glob(f"{n:03d}-*.md"))
+    m = sorted((ROOT / "journey_of_a_model" / spec_of(n)).glob(f"{n:03d}-*.md"))
     assert len(m) == 1, (n, m)
     return m[0].name
 
 
-def links(node: str, base: str) -> dict[str, str]:
-    """Markdown-ready links for a node. `base` is the page's path to docs/math."""
+def journal_path(n: int) -> Path:
+    return ROOT / "journey_of_a_model" / spec_of(n) / journal_file(n)
+
+
+def doc_path(n: int) -> Path:
+    return HERE / spec_of(n) / _slug(n)
+
+
+def links(node: str, page_dir: Path) -> dict[str, str]:
+    """Markdown-ready links for a node, relative to a page that lives in `page_dir`."""
     n = NODES[node][1]
     out: dict[str, str] = {}
     if node != "INX":
         anc = step_anchor(node)
         if anc:
             text = anc[1] if len(anc[1]) <= 52 else anc[1][:49] + "..."
-            out["math"] = f"[{n:03d} · {text}]({base}{_slug(n)}#{anc[0]})"
+            out["math"] = f"[{n:03d} · {text}]({rel(page_dir, doc_path(n))}#{anc[0]})"
         else:
-            out["math"] = f"[math {n:03d}]({base}{_slug(n)})"
-        out["journal"] = f"[journal {n:03d}]({base}../../journey_of_a_model/{journal_file(n)})"
+            out["math"] = f"[math {n:03d}]({rel(page_dir, doc_path(n))})"
+        out["journal"] = f"[journal {n:03d}]({rel(page_dir, journal_path(n))})"
     ref = code_ref(node)
     if ref:
         path, line = ref
-        out["code"] = f"[`{path}:{line}`]({base}../../{path}#L{line})"
+        out["code"] = f"[`{path}:{line}`]({rel(page_dir, ROOT / path)}#L{line})"
     return out
 
 
-def component_table(nodes: list[str], base: str = "") -> list[str]:
+def component_table(nodes: list[str], page_dir: Path = HERE) -> list[str]:
     rows = ["| component | math doc (section) | journal | code |", "|---|---|---|---|"]
     for k in nodes:
         if k == "INX":
             continue
-        l = links(k, base)
+        l = links(k, page_dir)
         label = NODES[k][0].split("<br/>")[0]
         rows.append(f"| {label} | {l['math']} | {l['journal']} | {l.get('code', '')} |")
     return rows
@@ -462,7 +482,7 @@ def step_anchor(node: str) -> tuple[str, str] | None:
     seen: dict[str, int] = {}
     hit = None
     in_fence = False
-    for line in (HERE / _slug(n)).read_text().splitlines():
+    for line in doc_path(n).read_text().splitlines():
         if line.startswith("```"):
             in_fence = not in_fence
         if in_fence or not line.startswith("#"):
@@ -477,7 +497,7 @@ def step_anchor(node: str) -> tuple[str, str] | None:
 
 
 def _slug(n: int) -> str:
-    matches = sorted(HERE.glob(f"{n:03d}-*.md"))
+    matches = sorted((HERE / spec_of(n)).glob(f"{n:03d}-*.md"))
     assert len(matches) == 1, (n, matches)
     return matches[0].name
 
@@ -568,19 +588,21 @@ def legend(n: int | None = None) -> str:
     return "**Colour key:** " + " · ".join(parts) + ". Dotted lines are optional or alternative paths."
 
 
-def _link(n: int) -> str:
-    return f"[{n:03d} {DOCS[n][0]}]({_slug(n)})"
+def _link(n: int, page_dir: Path = HERE) -> str:
+    return f"[{n:03d} {DOCS[n][0]}]({rel(page_dir, doc_path(n))})"
 
 
 def footer(n: int) -> str:
     title, adds, code, ex = DOCS[n]
     i = ORDER.index(n)
-    prev_s = f"← previous: {_link(ORDER[i - 1])}" if i else "← previous: (this is the first math doc)"
-    next_s = f"next: {_link(ORDER[i + 1])} →" if i + 1 < len(ORDER) else "next: (none yet: journal entries 039+ have no math doc)"
+    here = doc_path(n).parent                    # the folder this doc's footer is written into
+    top = rel(here, HERE)                         # path from there to docs/math/
+    prev_s = f"← previous: {_link(ORDER[i - 1], here)}" if i else "← previous: (this is the first math doc)"
+    next_s = f"next: {_link(ORDER[i + 1], here)} →" if i + 1 < len(ORDER) else "next: (none yet: journal entries 039+ have no math doc)"
     rows = []
     for m in ORDER[: i + 1]:
         mark = "**▶**" if m == n else ""
-        rows.append(f"| {mark} | {_link(m)} | [journal](../../journey_of_a_model/{journal_file(m)}) | {DOCS[m][1]} |")
+        rows.append(f"| {mark} | {_link(m, here)} | [journal]({rel(here, journal_path(m))}) | {DOCS[m][1]} |")
     out = [
         START,
         "",
@@ -595,17 +617,17 @@ def footer(n: int) -> str:
         "",
         "**Components introduced here (highlighted in the diagram), with where each one lives:**",
         "",
-        *component_table([k for k in NODES if NODES[k][1] == n]),
+        *component_table([k for k in NODES if NODES[k][1] == n], here),
         "",
-        f"**Verified by:** [`{VERIFY[n]}`]({VERIFY[n]}) (`uv run python docs/math/{VERIFY[n]}`); latest results in [verify-status.md](verify-status.md).",
+        f"**Verified by:** [`{VERIFY[n]}`]({VERIFY[n]}) (`uv run python docs/math/{spec_of(n)}/{VERIFY[n]}`); latest results in [verify-status.md]({top}/verify-status.md).",
         "",
         f"**Example continuity:** {ex} See the "
-        "[example-family map](README.md#which-example-does-each-doc-use).",
+        f"[example-family map]({top}/README.md#which-example-does-each-doc-use).",
         "",
         "The diagram is cumulative: every box derived by this doc or an earlier one is shown, and "
         "components from later docs are not drawn yet, so reading the docs in order replays how the "
         "architecture grew. The top box is this doc's title and what it adds. The "
-        "[full final architecture](architecture-evolution.md) has everything.",
+        f"[full final architecture]({top}/architecture-evolution.md) has everything.",
         "",
         legend(n),
         "",
@@ -657,7 +679,7 @@ def central() -> str:
         out += [f"### {pname}", "", "| doc | adds | code | example |", "|---|---|---|---|"]
         for m in nums:
             t, a, c, e = DOCS[m]
-            out.append(f"| {_link(m)} | {a} | `{c}` | {e} |")
+            out.append(f"| {_link(m, HERE)} | {a} | `{c}` | {e} |")
         out.append("")
     out += [
         "## What is not covered yet",
@@ -703,9 +725,9 @@ def html_page() -> str:
             "intro": intro,
             "until": until,
             "era": era(intro),
-            "math": ("../../docs/math/" + _slug(intro) + (f"#{anc[0]}" if anc else "")) if k != "INX" else "",
+            "math": (f"../../docs/math/{spec_of(intro)}/" + _slug(intro) + (f"#{anc[0]}" if anc else "")) if k != "INX" else "",
             "section": anc[1] if anc else "",
-            "journal": f"../../journey_of_a_model/{journal_file(intro)}" if k != "INX" else "",
+            "journal": f"../../journey_of_a_model/{spec_of(intro)}/{journal_file(intro)}" if k != "INX" else "",
             "code": f"../../{ref[0]}#L{ref[1]}" if ref else "",
             "codeLabel": f"{ref[0]}:{ref[1]}" if ref else "",
         })
@@ -720,9 +742,9 @@ def html_page() -> str:
             "ex": _md_inline(ex),
             "code": code,
             "era": era(n),
-            "math": "../../docs/math/" + _slug(n),
-            "journal": f"../../journey_of_a_model/{journal_file(n)}",
-            "verify": "../../docs/math/" + VERIFY[n],
+            "math": f"../../docs/math/{spec_of(n)}/" + _slug(n),
+            "journal": f"../../journey_of_a_model/{spec_of(n)}/{journal_file(n)}",
+            "verify": f"../../docs/math/{spec_of(n)}/" + VERIFY[n],
             "new": [k for k in NODES if NODES[k][1] == n],
         })
     data = {
@@ -1227,9 +1249,9 @@ function renderDoc() {
       <p class="ex"><strong>Worked example:</strong> ${d.ex}</p>
     </div>
     <nav class="links" aria-label="Files for doc ${pad(d.n)}">
-      <a href="${d.math}"><small>Derivation</small><span>docs/math/${esc(d.math.split("/").pop())}</span></a>
-      <a href="${d.journal}"><small>Journal entry</small><span>journey_of_a_model/${esc(d.journal.split("/").pop())}</span></a>
-      <a href="${d.verify}"><small>Verify script</small><span>docs/math/${esc(d.verify.split("/").pop())}</span></a>
+      <a href="${d.math}"><small>Derivation</small><span>${esc(d.math.replace("../../", ""))}</span></a>
+      <a href="${d.journal}"><small>Journal entry</small><span>${esc(d.journal.replace("../../", ""))}</span></a>
+      <a href="${d.verify}"><small>Verify script</small><span>${esc(d.verify.replace("../../", ""))}</span></a>
     </nav>`;
   const count = D.nodes.filter(n => n.group !== "none" && inModel(n, state.doc)).length;
   $("boardnote").textContent = `The model as of doc ${pad(d.n)}: ${count} parts`;
@@ -1418,7 +1440,7 @@ def notation_block(n: int) -> str | None:
     items = "; ".join(f"{a} stands for {b}" for a, b in NOTATION[n])
     return "\n".join([
         NOTE_START,
-        f"> **Notation note.** The series uses one symbol set ([canonical notation](README.md#canonical-notation)). "
+        f"> **Notation note.** The series uses one symbol set ([canonical notation](../README.md#canonical-notation)). "
         f"In this doc, {items}. Nothing below is changed; this only states the correspondence.",
         NOTE_END,
     ])
@@ -1481,7 +1503,7 @@ def main() -> int:
     check = "--check" in sys.argv
     changed = []
     for n in ORDER:
-        p = HERE / _slug(n)
+        p = doc_path(n)
         a = apply_notes(p, n, check)
         b = apply(p, footer(n), check)
         if a or b:

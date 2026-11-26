@@ -1,13 +1,13 @@
 # Implementation Plan
 
 > Convention (carried over from the parent specs, Requirement 14): a task is
-> not "done" until its journal entry exists (`journey_of_a_model/NNN-slug.md`,
+> not "done" until its journal entry exists (`journey_of_a_model/inference-engineering/NNN-slug.md`,
 > numbering continues from **046**, assigned in task order, indexed in
 > `journey_of_a_model/README.md`: every term defined before use, at least one
 > Mermaid diagram, a "Questions that might come to mind" section, sourced
 > paper links, full derivations with a hand-worked numeric example). Where the
-> entry states hand-computed numbers it also gets a `docs/math/NNN-*.md` and a
-> `verify_NNN_*.py` that pins them to the real module, and
+> entry states hand-computed numbers it also gets a `docs/math/inference-engineering/NNN-*.md` and a
+> `verify_NNN_*.py` beside it that pins them to the real module, and
 > `uv run python docs/math/run_all_verify.py` stays green.
 >
 > Invariants for every task:
@@ -56,7 +56,7 @@
     bandwidth-bound; derive the KV formula and the decode-step lower bound;
     worked example for `BASELINE_V2` and `SCALE_300M` with **hardware inputs
     taken from a measurement on this machine**, building on
-    `docs/math/044-mfu-and-the-roofline.md`. MoE caveat: bytes read per step
+    `docs/math/moe-modernization/044-mfu-and-the-roofline.md`. MoE caveat: bytes read per step
     is not total weight bytes.
   - Syllabus weeks 1-2. _Requirements: 1.1, 1.2, 1.3, 14.1, 14.2_
 

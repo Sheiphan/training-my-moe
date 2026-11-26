@@ -4,7 +4,7 @@ Three kinds of test:
   * cross-checks against the *real* model and the *real* caches, so the
     formulas cannot drift from the code they describe;
   * a tiny config whose every figure is worked by hand in the comments, which
-    is the same example `docs/math/047-kv-budget-and-the-roofline.md` uses;
+    is the same example `docs/math/inference-engineering/047-kv-budget-and-the-roofline.md` uses;
   * a check that nothing in the module builds a model.
 """
 import dataclasses

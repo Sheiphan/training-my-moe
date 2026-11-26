@@ -96,7 +96,7 @@ in `site/`, including links the tensor walk adds as you step. One-time setup in 
 3. On the new "Open code links in VS Code" card, click **Details** and turn on **Allow access to file URLs**. The
    extension cannot see local files without this.
 4. In your Markdown extension's Details, make sure **Allow access to file URLs** is on as well.
-5. Open a doc, for example `docs/math/006-full-model-assembly.md`, by dragging it into the browser or opening its
+5. Open a doc, for example `docs/math/qwen-moe-from-scratch/006-full-model-assembly.md`, by dragging it into the browser or opening its
    `file:///…` path. A "VS Code links: on" badge appears in the bottom-right corner for a few seconds.
 6. Click a code link. The first time, the browser asks to open Visual Studio Code; tick **Always allow**.
 
@@ -131,11 +131,11 @@ qwenmoe/            the model and training code
 configs/presets.py  named ModelConfigs (see below)
 site/               every HTML page, one hub: index.html, model-figure/, tensor-walk/,
                     token-journey/, ablation/, architecture-map/, shared/lib (D3, KaTeX)
-docs/math/          by-hand derivations, each checked by a verify_*.py script
+docs/math/          by-hand derivations, each checked by a verify_*.py script (one folder per spec)
 scripts/            prepare_data, train, generate, run_comparison,
                     run_ablation_study, export_trace
 notebooks/          runnable code tour, 00 is the map
-journey_of_a_model/ 44 engineering-journal entries + figures
+journey_of_a_model/ engineering-journal entries (one folder per spec) + figures
 tests/              533 tests
 ```
 

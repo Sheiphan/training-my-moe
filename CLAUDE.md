@@ -22,7 +22,7 @@ uv run python scripts/train.py --preset SMOKE_TEST --corpus tiny_shakespeare \
     --tokenizer-type char --total-tokens 200000 --output-dir runs/smoke_test
 uv run python scripts/generate.py --checkpoint runs/smoke_test/checkpoints/step_1000.pt --prompt "ROMEO:"
 
-uv run python docs/math/verify_005_moe_layer.py   # one math-doc verify script (run from repo root)
+uv run python docs/math/qwen-moe-from-scratch/verify_005_moe_layer.py   # one math-doc verify script (run from repo root)
 uv run python docs/math/run_all_verify.py         # all of them; rewrites docs/math/verify-status.md, exits 1 on failure
 uv run python site/check_site.py                  # every file the site/ pages reference exists and is git-tracked
 uv run python scripts/check_capacity.py --preset SCALE_300M   # will this config fit in memory on this machine?
@@ -59,7 +59,7 @@ Branches stack as project versions: root -> `moe-modernization` -> `scaling-impr
 
 ## Docs conventions (journal and math docs)
 
-- `journey_of_a_model/NNN-*.md` is one numbered entry per implementation step, indexed in its `README.md`. Entries 001-044 map 1:1 to tasks in `.kiro/specs/*/tasks.md`, which hold the requirements, design and task lists the project was built from. The journal's documentation standard is in that README: define every term, include a Mermaid diagram, a "Questions that might come to mind" section and sourced paper links, and give full derivations with worked numeric examples.
-- `docs/math/NNN-*.md` mirrors a journal number and carries a runnable `verify_NNN_*.py` that pins the doc's hand-computed numbers into the real `qwenmoe/` module and asserts them. A number in a math doc that its verify script doesn't reproduce is a bug in the doc. After editing a doc's numbers or the code it describes, run its verify script.
+- `journey_of_a_model/<spec>/NNN-*.md` is one numbered entry per implementation step, indexed in `journey_of_a_model/README.md`. `<spec>` is the folder named after the `.kiro/specs/` spec it belongs to (`qwen-moe-from-scratch` 001-016, `moe-modernization` 017-045, `inference-engineering` 046+). Entries 001-044 map 1:1 to tasks in `.kiro/specs/*/tasks.md`, which hold the requirements, design and task lists the project was built from. The journal's documentation standard is in that README: define every term, include a Mermaid diagram, a "Questions that might come to mind" section and sourced paper links, and give full derivations with worked numeric examples.
+- `docs/math/<spec>/NNN-*.md` mirrors a journal number (same `<spec>` folder) and carries a runnable `verify_NNN_*.py` beside it that pins the doc's hand-computed numbers into the real `qwenmoe/` module and asserts them. A number in a math doc that its verify script doesn't reproduce is a bug in the doc. After editing a doc's numbers or the code it describes, run its verify script.
 - Docs link to code as relative paths with a line anchor (e.g. `qwenmoe/model/block.py#L43`). Moving code can break those line anchors, so check the links in docs that cite code you changed.
 - `site/` pages are plain HTML with vendored D3/KaTeX under `site/shared/lib/` and open from `file://` with no server or build step. Don't introduce a bundler or runtime fetches that break offline use.

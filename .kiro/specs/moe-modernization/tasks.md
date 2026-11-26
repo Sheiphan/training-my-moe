@@ -216,7 +216,7 @@
     "documents")` splits only on separators; BPE `eos_token` reserves one
     id and is dropped on decode; `encode_corpus` inserts exactly one
     separator per document.
-  - Journal: `journey_of_a_model/031-document-boundaries.md` — packing,
+  - Journal: `journey_of_a_model/moe-modernization/031-document-boundaries.md` — packing,
     cross-document contamination (measured 78.4% → 0% attention leakage),
     the additive two-mask composition, worked `segment_ids` + mask
     examples, Llama-3 / Zhao et al. 2024 / Krell et al. 2021.
@@ -247,7 +247,7 @@
     `within noise`; `summary_table()` shows `±` + a note;
     `match_d_ff_to_param_budget` + `param_matched=True` hit the 2% budget
     for a GELU variant and stamp the mode.
-  - Journal: `journey_of_a_model/032-multi-seed-and-param-matched-ablations.md`
+  - Journal: `journey_of_a_model/moe-modernization/032-multi-seed-and-param-matched-ablations.md`
     — seeds as samples, the `√(σ² + σ_base²)` noise band derived + worked
     on measured numbers (NoPE Δ −0.0002 inside a ±0.011 band vs GELU
     Δ −0.048 at 4× the band), the linear-in-`d_ff` param count + bisection
@@ -281,7 +281,7 @@
     fields, each new axis constructs + trains via `run_comparison`, a Muon
     `train_overrides` delta produces a Muon checkpoint with an unchanged
     `ModelConfig`.
-  - Journal: `journey_of_a_model/033-ablation-menu-and-moe-budget-note.md`
+  - Journal: `journey_of_a_model/moe-modernization/033-ablation-menu-and-moe-budget-note.md`
     — the `ModelConfig` vs `TrainConfig` axis split + `train_overrides`,
     fine-grained segmentation with FFN budgets tabulated (DeepSeekMoE),
     the `[20·active, 20·total]` budget band derived on `BASELINE`'s real
@@ -308,7 +308,7 @@
     inherits them + holds `n_routed_experts·d_ff` and `top_k·d_ff` vs
     `BASELINE`; both modernized presets build a model with finite,
     `O(1)`-std untrained logits.
-  - Journal: `journey_of_a_model/034-modernized-presets.md` — a decision
+  - Journal: `journey_of_a_model/moe-modernization/034-modernized-presets.md` — a decision
     entry: the change-by-change table (task/journal/evidence/param cost)
     for each `BASELINE_V2` change, why the rest stay opt-in, the
     `FINEGRAINED` FFN-budget table, measured param counts (BASELINE_V2 is

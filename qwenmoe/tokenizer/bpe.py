@@ -69,7 +69,7 @@ def _count_pairs(ids: list[int]) -> dict[tuple[int, int], int]:
     """Counts every adjacent pair in one token sequence.
 
     This is the textbook statement of BPE's counting step (Sennrich et al.,
-    2016) and the form `docs/math/007-tokenizers.md` walks through by hand.
+    2016) and the form `docs/math/qwen-moe-from-scratch/007-tokenizers.md` walks through by hand.
     `train` does not call it: since journal 039 the trainer counts pairs
     *frequency-weighted across unique pre-token chunks* and maintains a
     pair -> chunk index so each merge only revisits affected chunks, which
@@ -78,7 +78,7 @@ def _count_pairs(ids: list[int]) -> dict[tuple[int, int], int]:
     which is what makes this the honest reference form to explain first.
 
     Restored in journal 042: the 039 rewrite deleted it and left
-    `docs/math/verify_007_tokenizers.py` unable to import, so a doc whose
+    `docs/math/qwen-moe-from-scratch/verify_007_tokenizers.py` unable to import, so a doc whose
     whole premise is "every number here is reproducible" had no runnable
     proof for two entries.
     """

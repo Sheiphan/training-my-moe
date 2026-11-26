@@ -25,7 +25,7 @@ GPU, `uv`-managed, dependency-minimal (`torch`, `manim`, `huggingface_hub`,
 `pytest` — **no** new heavyweight deps; Muon and µP-style scaling are
 implemented from scratch in-repo, matching the "from scratch" rule).
 
-Source for every technique below: `journey_of_a_model/017-*` onward and the
+Source for every technique below: `journey_of_a_model/moe-modernization/017-*` onward and the
 "MoE Upgrade Path" review these requirements were written from.
 
 ## Assumptions & Defaults (flag anything wrong here at the approval gate)

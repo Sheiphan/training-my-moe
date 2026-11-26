@@ -29,16 +29,16 @@ The repo's `cuda-h100` branch is the natural place for GPU work. Run `scripts/ch
 
 ## Where this repo has got to (updated 2026-11-26)
 
-The labs below are being done in `qwenmoe/infer/`, one numbered journal entry per step (`journey_of_a_model/046-` to `057-`), each with a math doc and a runnable `verify_*.py` in `docs/math/`.
+The labs below are being done in `qwenmoe/infer/`, one numbered journal entry per step (`journey_of_a_model/inference-engineering/046-` to `057-`), each with a math doc and a runnable `verify_*.py` in `docs/math/`.
 Every week's lab is done twice: on our own 300M MoE and on a small pretrained model (Qwen3-1.7B). The spec is `.kiro/specs/inference-engineering/`.
 
 | Week | Done | Entry | Exit-check question, and where it is answered |
 |---|---|---|---|
-| 1-2 | KV bytes, roofline, decode floor; benchmark harness and the measured baseline; where a decode step goes | [047](../journey_of_a_model/047-the-kv-budget-and-the-decode-roofline.md), [048](../journey_of_a_model/048-the-benchmark-harness-and-the-baseline.md), [049](../journey_of_a_model/049-where-the-decode-step-goes.md) | |
-| 3-5 | the decode profile (host-bound against device-bound) | [049](../journey_of_a_model/049-where-the-decode-step-goes.md) | |
-| 6 | paged KV cache; prefix caching | [054](../journey_of_a_model/054-paged-kv-cache.md), [057](../journey_of_a_model/057-prefix-caching.md) | *With 16-token blocks, how much memory is wasted per sequence at worst?* At most 15 token slots (`b - 1`), 7.5 on average: [math doc 054, Part 1](../docs/math/054-paged-kv-cache.md) |
-| 7 | ragged batches (positions, masks), static batching, continuous batching with preemption, chunked prefill | [050](../journey_of_a_model/050-per-row-positions-and-padding-masks.md), [053](../journey_of_a_model/053-batched-generation.md), [055](../journey_of_a_model/055-continuous-batching-engine.md), [056](../journey_of_a_model/056-chunked-prefill.md) | *Draw the timeline of three requests under static vs continuous batching.* [Math doc 055, Part 1](../docs/math/055-continuous-batching.md) (TTFT 5 against 1; 23 slots for 19 real) |
-| 10 | the benchmark harness (open and closed loop, percentiles, goodput) | [048](../journey_of_a_model/048-the-benchmark-harness-and-the-baseline.md) | |
+| 1-2 | KV bytes, roofline, decode floor; benchmark harness and the measured baseline; where a decode step goes | [047](../journey_of_a_model/inference-engineering/047-the-kv-budget-and-the-decode-roofline.md), [048](../journey_of_a_model/inference-engineering/048-the-benchmark-harness-and-the-baseline.md), [049](../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md) | |
+| 3-5 | the decode profile (host-bound against device-bound) | [049](../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md) | |
+| 6 | paged KV cache; prefix caching | [054](../journey_of_a_model/inference-engineering/054-paged-kv-cache.md), [057](../journey_of_a_model/inference-engineering/057-prefix-caching.md) | *With 16-token blocks, how much memory is wasted per sequence at worst?* At most 15 token slots (`b - 1`), 7.5 on average: [math doc 054, Part 1](../docs/math/inference-engineering/054-paged-kv-cache.md) |
+| 7 | ragged batches (positions, masks), static batching, continuous batching with preemption, chunked prefill | [050](../journey_of_a_model/inference-engineering/050-per-row-positions-and-padding-masks.md), [053](../journey_of_a_model/inference-engineering/053-batched-generation.md), [055](../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md), [056](../journey_of_a_model/inference-engineering/056-chunked-prefill.md) | *Draw the timeline of three requests under static vs continuous batching.* [Math doc 055, Part 1](../docs/math/inference-engineering/055-continuous-batching.md) (TTFT 5 against 1; 23 slots for 19 real) |
+| 10 | the benchmark harness (open and closed loop, percentiles, goodput) | [048](../journey_of_a_model/inference-engineering/048-the-benchmark-harness-and-the-baseline.md) | |
 
 **Not started:** week 4 (quantization), week 8 (speculative decoding), week 9 (running real engines), weeks 11-16 (parallelism, MoE serving, disaggregation, the serving system, capacity planning, the capstone), and the `[GPU]` halves of the
 labs. Everything measured so far is on one MPS laptop; nothing here says what an H100 does.

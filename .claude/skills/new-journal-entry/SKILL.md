@@ -5,7 +5,7 @@ description: Use when adding a numbered entry to journey_of_a_model/ (a finished
 
 # Add a journal entry
 
-Entries live in `journey_of_a_model/NNN-slug.md`, one per step, in order.
+Entries live in `journey_of_a_model/<spec>/NNN-slug.md`, one per step, in order. `<spec>` is the folder named after the `.kiro/specs/` spec the task belongs to (`qwen-moe-from-scratch`, `moe-modernization`, `inference-engineering`); a new spec gets a new folder and a row in the README's layout table.
 
 1. **Pick the number.** Take the highest `NNN` in the index table of `journey_of_a_model/README.md` and add 1. Use a short kebab-case slug.
 2. **Read the bar first.** The "Documentation standard" section of `journey_of_a_model/README.md` is the checklist. Read it, and read the most recent entry (e.g. `044-*.md`) as a style reference.

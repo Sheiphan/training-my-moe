@@ -520,15 +520,15 @@ differ slightly from the reference; fp32 does not.
 This document is the design as planned. Implementing tasks 6-12 changed some decisions; the journal entries (050-057) carry the evidence. Where this
 document and the code disagree, the code and the entry below are right.
 
-**Per-row positions (task 6, [050](../../../journey_of_a_model/050-per-row-positions-and-padding-masks.md)).** `positional.py` accepts `(B, S)` positions. Attention derives
+**Per-row positions (task 6, [050](../../../journey_of_a_model/inference-engineering/050-per-row-positions-and-padding-masks.md)).** `positional.py` accepts `(B, S)` positions. Attention derives
 each key's position from the first query's (`positions[:, :1] + column - (kv_len - seq_len)`), so only position *differences* matter, and a constant shift per row is a
 no-op for RoPE, NoPE and ALiBi. Consequence: a test that mutates positions by a constant cannot fail (an equivalent mutant), and the oracle tests need a model whose output
 depends on context (`init_std=0.6`; at the default init a tiny model's greedy tokens barely do).
 
-**The real-model track (task 8a, [052](../../../journey_of_a_model/052-a-real-model-through-the-same-engine.md)).** Added during task 8 as Requirement 15: every topic gets a Part A on
+**The real-model track (task 8a, [052](../../../journey_of_a_model/inference-engineering/052-a-real-model-through-the-same-engine.md)).** Added during task 8 as Requirement 15: every topic gets a Part A on
 our MoE and a small Part B on Qwen3-1.7B (dense, so MoE-only topics say "not applicable").
 
-**Paged cache (task 9, [054](../../../journey_of_a_model/054-paged-kv-cache.md)).**
+**Paged cache (task 9, [054](../../../journey_of_a_model/inference-engineering/054-paged-kv-cache.md)).**
 - `BlockPool` is bookkeeping only (ids, reference counts, `OutOfBlocks`, stats). Per-layer storage lives in `PagedLayerKVCache` / `PagedLatentKVCache`: one tensor of
   `num_blocks * block_size + 1` token slots per layer, indexed by block id. The extra slot is never written, so padding columns read zeros without a mask pass.
 - One block table per sequence, shared by every layer (`PagedBatch`); `begin_step(new_len, counts, extend)` prepares the write and gather indices once per forward, and `rebind` lets the
@@ -536,17 +536,17 @@ our MoE and a small Part B on Qwen3-1.7B (dense, so MoE-only topics say "not app
 - The gather returns the contiguous cache's left-padded layout, so `positions` and `attn_mask` are unchanged. It copies the prefix every step (the deliberate cost, measured at 2-8% of a decode step).
 - `BlockTable.extend` is all-or-nothing.
 
-**Engine (task 10, [055](../../../journey_of_a_model/055-continuous-batching-engine.md)).**
+**Engine (task 10, [055](../../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md)).**
 - `Scheduler` has no model in it; a `Runner` protocol (`PagedRunner` for the real model, a stub for exact schedules) computes logits.
 - Blocks are reserved when the plan is made, so a forward never allocates. The first admission into an empty batch needs no headroom.
 - Liveness constraints checked in the constructor: the pool holds one full sequence; without chunking `max_num_batched_tokens >= max_seq_len` (a preempted request recomputes whole).
 - Per-request seeds and stop *strings* are not in this task; stop token ids are. (Task 13.)
 
-**Chunked prefill (task 11, [056](../../../journey_of_a_model/056-chunked-prefill.md)).** A request always has uncomputed tokens; a decode step is the case where one is left. An iteration gives each running
+**Chunked prefill (task 11, [056](../../../journey_of_a_model/inference-engineering/056-chunked-prefill.md)).** A request always has uncomputed tokens; a decode step is the case where one is left. An iteration gives each running
 request `min(uncomputed, chunk, budget left - decode rows still queued)` tokens and samples a token only when a chunk reaches the end of the request's tokens. Admission still requires the *whole* prompt's blocks and subtracts
 blocks already promised to prompts in flight. With it off the scheduler takes the task 10 path unchanged. `max_num_seqs <= max_num_batched_tokens` is required with chunking.
 
-**Prefix cache (task 12, [057](../../../journey_of_a_model/057-prefix-caching.md)).**
+**Prefix cache (task 12, [057](../../../journey_of_a_model/inference-engineering/057-prefix-caching.md)).**
 - The key is chained exactly as designed. Verification compares stored tokens *and the parent entry by identity*, which by induction makes the whole prefix equal; a forced collision is a miss.
 - At least one token is always computed (the next token comes from the last position's logits), so the lookup is capped at `(len - 1) // block_size` blocks.
 - Idle cached blocks count as free (they can be evicted at any time), so admission counts the idle blocks a hit revives.
