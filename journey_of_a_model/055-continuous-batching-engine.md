@@ -10,7 +10,7 @@
 
 - **What was built.** [`request.py`](../qwenmoe/infer/request.py) (`SamplingParams`, `Request`, `QueueFull`), [`scheduler.py`](../qwenmoe/infer/scheduler.py) (admission,
   preemption by recompute, cancellation, timeouts; no model inside it), [`engine.py`](../qwenmoe/infer/engine.py) (`Engine`, `PagedRunner`, per-iteration JSON lines) and
-  [`engine_bench.py`](../qwenmoe/infer/engine_bench.py) (drivers that replay a workload against the engine and against a static-batching server). Whole-prompt prefill only; chunking is task 11.
+  [`engine_bench.py`](../qwenmoe/infer/engine_bench.py) (drivers that replay a workload against the engine and against a static-batching server). Whole-prompt prefill only here (chunking came in task 11: [056](056-chunked-prefill.md)).
   Every iteration forms a new batch: finished requests leave, waiting ones join, nothing drains.
 - **Correct.** Under greedy decoding every request's tokens equal `generate()` alone, for every positional scheme and MLA, with an ample pool and with a pool tight
   enough to preempt, whatever the arrival order. Preempted requests recompute and finish with the unpreempted tokens. A seeded random loop checks the block invariants after every iteration.
@@ -149,10 +149,10 @@ invariants after every iteration), [`tests/test_engine_bench.py`](../tests/test_
 
 ## Limits
 
-- **Whole-prompt prefill.** A long prompt stalls every decode in its iteration, and an iteration with newcomers runs two forwards (task 11 splits prompts into chunks).
+- **Whole-prompt prefill.** A long prompt stalls every decode in its iteration, and an iteration with newcomers runs two forwards (task 11 splits prompts into chunks: [056](056-chunked-prefill.md) measures what that buys and costs).
 - **Sampled requests are valid but not reproducible** (global random generator); seeds and stop strings are task 13.
 - **One machine, one loaded session** for the sweep, 55 measured requests per point: p50 and p95 resolved, p99 not. No confidence intervals; the preemption controls are one run each.
-- **No swapping to CPU**, only recompute. The engine does not yet share prefixes (task 12) or speculate (task 14).
+- **No swapping to CPU**, only recompute. When written it did not share prefixes (added in task 12, [057](057-prefix-caching.md)) or speculate (task 14).
 - Qwen3 results use a 512-token context cap and at most 8 sequences; nothing was run above that.
 - The static server is the simplest sensible one (it does not wait to fill a batch); a better-tuned static server, or one that streams rows as they finish, would narrow some of these gaps.
 

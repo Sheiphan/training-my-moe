@@ -203,7 +203,7 @@ Preemption by recompute costs about $1$–$2\%$ of throughput here even though i
 ## Questions that might come to mind
 
 **Why do the continuous engine's per-token times get worse?** Because it admits newcomers immediately and then shares each decode step among more requests (Part 5: $27.5\to51.7$ ms from 1 to 16 clients).
-Static batching makes those newcomers wait instead; the delay shows up as TTFT. A mixed iteration also runs two forwards (prefill then decode), so a newcomer's prefill briefly stalls the others; chunked prefill (task 11) is the fix for that.
+Static batching makes those newcomers wait instead; the delay shows up as TTFT. A mixed iteration also runs two forwards (prefill then decode), so a newcomer's prefill briefly stalls the others; chunked prefill (task 11, [056](056-chunked-prefill.md)) is the fix for that, on a model where it pays.
 
 **Why does preemption recompute the generated tokens too?** Their keys and values were in the blocks that were freed. Recomputing the prompt alone would leave the cache without them, and the next token would be wrong.
 

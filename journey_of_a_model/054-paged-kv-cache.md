@@ -29,7 +29,7 @@
 - **What the simple gather costs in time (measured, MPS, fp32):** a decode step is **+5.8% / +2.0%** slower (ours, B=1 / B=8; the
   second is inside the noise) and **+8.4% / +6.1%** (Qwen3). Per layer the paged append is 1.2-1.3× `torch.cat` at T=1024 and 2.5-3.9× at T=64; the excess over `cat`
   is a **roughly fixed 60-150 µs per layer, not bytes**. This is the cost of the *gather-then-attend* design, not of paging: a fused
-  paged-attention kernel (task 14) would read blocks in place.
+  paged-attention kernel (not built; task 19's comparison with a real engine shows what one buys) would read blocks in place.
 - **A cost I introduced and then removed.** My first `begin_step` spent about 0.8 ms per step on host work, and a `masked_fill` pass
   doubled the gather's traffic. Both are fixed (0.8 → 0.17 ms; append at T=1024 669 → 288 µs) and the table above is the final code.
 - **Tests:** 897 passed, 2 skipped (+66 over 831); the paged tests were mutation-checked: five planted bugs each make them fail.
@@ -52,7 +52,7 @@ K and V (so nothing else in the model changes), how much memory does it actually
 | **Internal fragmentation** | reserved-but-unused slots inside a sequence's last block: `b·ceil(n/b) − n ≤ b − 1` |
 | **Over-reservation** | memory a contiguous scheme holds beyond the live tokens (`max_seq_len` per sequence, or padding to the longest) |
 | **Gather** | copying a sequence's scattered blocks into one contiguous tensor so attention can read it |
-| **Fused paged attention** | a kernel that reads the blocks in place; not built here (task 14) |
+| **Fused paged attention** | a kernel that reads the blocks in place; not built here (task 19 compares with an engine that has one) |
 
 ```mermaid
 flowchart LR
@@ -143,7 +143,7 @@ and pass: the default path is bit-identical.
 
 - **Gather, not a kernel.** This copies the prefix every step, as `torch.cat` does. It says nothing about what a fused paged-attention kernel would cost.
 - One machine, one loaded session, 3-5 repetitions, batches 1 and 8 only; no percentiles.
-- `fragmentation` counts a block shared between sequences once per owner, so it is meaningful only without prefix sharing (task 11).
+- `fragmentation` counts a block shared between sequences once per owner, so it is meaningful only without prefix sharing (task 12 shares blocks; see [057](057-prefix-caching.md)).
 - A finished row in a static batch still occupies its slot (the contiguous path does the same); continuous batching (task 10) is what removes that.
 - Block tables are python lists and the index tensors are rebuilt each step: fine at these batch sizes, a cost that grows with the batch.
 - MPS and fp32 only. `forward_with_trace` is not extended (spec: the trace path need not support paged caches).
@@ -162,7 +162,7 @@ At 16, the waste here is 6.5%.
 **Is 1.065× the number to expect in a real server?** No: it is for this seeded snapshot of 64 sequences, assuming every sequence is part-way through its life.
 A server with a different length mix will differ; Part 1's average waste `(b−1)/2` per sequence is what transfers.
 
-**What is a block shared by two sequences?** The pool's reference counts support it; using it (prefix caching and copy-on-write) is task 11.
+**What is a block shared by two sequences?** The pool's reference counts support it; using it (prefix caching and copy-on-write) became task 12: [057](057-prefix-caching.md).
 
 ## Sources
 

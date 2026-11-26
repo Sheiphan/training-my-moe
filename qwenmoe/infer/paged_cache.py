@@ -103,7 +103,7 @@ class BlockPool:
         self.block_copier(src, dst)
 
     def ref(self, block: int) -> None:
-        """One more holder of `block` (prefix sharing, task 11)."""
+        """One more holder of `block` (a block shared between tables; prefix caching, task 12, uses `acquire`)."""
         self._require_used(block)
         self._refs[block] += 1
 
@@ -222,7 +222,7 @@ class BlockTable:
         return [self.blocks[p // bs] * bs + p % bs for p in range(start, start + n)]
 
     def truncate(self, n: int) -> None:
-        """Keep the first `n` tokens; blocks that are now empty return to the pool (speculative decoding, task 12)."""
+        """Keep the first `n` tokens; blocks that are now empty return to the pool (speculative decoding, task 14)."""
         if not 0 <= n <= self.length:
             raise ValueError(f"cannot truncate a table of length {self.length} to {n}")
         keep = -(-n // self.pool.block_size)

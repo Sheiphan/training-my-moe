@@ -8,8 +8,8 @@ batch at **every iteration**: finished requests leave, new ones join, nothing dr
     prefill the new requests (one forward, left-padded among themselves), sample each one's first token
     decode every running request one token (a second forward), sample
 
-so a mixed iteration reads the weights **twice** (math doc 055 measures what that costs). Whole-prompt
-prefill only: a long prompt is not split into chunks (task 11).
+so a mixed iteration reads the weights **twice** (math doc 055 measures what that costs). A long prompt is
+computed whole by default, or a chunk at a time with `chunked_prefill` (task 11, math doc 056).
 
 Layers. `Scheduler` decides (no model). A `Runner` computes logits for the requests the scheduler picked; the
 real one, `PagedRunner`, keeps every request's keys and values in the shared `BlockPool` through the paged

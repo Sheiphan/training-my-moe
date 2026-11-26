@@ -197,7 +197,7 @@ The table in (a)–(c) is the final code.
 
 **Why return a gathered tensor instead of reading blocks in place?** Because then `Attention` and `MLAAttention` need no change
 and the equality with the contiguous cache is checkable with `torch.equal`. A fused paged-attention kernel (vLLM's) reads the
-blocks directly and avoids this copy; task 14 compares. This module measures what the *simple* version costs.
+blocks directly and avoids this copy; no task builds one, and task 19 compares with an engine that has one. This module measures what the *simple* version costs.
 
 **Does `torch.cat` also copy the whole prefix?** Yes: each append allocates a new $T+1$ tensor and copies. That is why the
 paged cache is only $1.2$–$2\times$ it per layer rather than much worse: both pay the copy.

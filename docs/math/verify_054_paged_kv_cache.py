@@ -264,7 +264,7 @@ print(f"  time   : the gather-based paged cache costs {pct[('ours', 1)]:+.1f}% /
       f"{pct[('qwen3', 1)]:+.1f}% / {pct[('qwen3', 8)]:+.1f}% (Qwen3) of a decode step,")
 print("           the ours B=8 figure not distinguishable from noise (the repetitions' ranges overlap). The benchmark script printed 5.7% for")
 print("           ours B=1 from unrounded timings; the rounded inputs embedded here give the figure above. A fused paged-attention kernel")
-print("           (task 14) would remove the copy; this measures what the simple version costs, not what paging costs.")
+print("           (not built; task 19 compares with a real engine) would remove the copy; this measures what the simple version costs, not what paging costs.")
 assert all(v > 0 for v in pct.values()) and 5.0 < pct[("ours", 1)] < 6.5 and 8.0 < pct[("qwen3", 1)] < 9.0 and 5.5 < pct[("qwen3", 8)] < 6.5
 assert abs(40960 / mean_len - 10 * REAL.max_seq_len / mean_len) < 1e-9
 print("\nALL CHECKS PASSED")
