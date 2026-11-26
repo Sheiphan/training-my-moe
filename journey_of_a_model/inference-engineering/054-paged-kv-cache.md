@@ -118,9 +118,9 @@ against 0.94 measured (ours, B=8) and 2.98 ms against 3.62 (Qwen3, B=8). Within 
 ## What went wrong along the way
 
 1. **My first `begin_step` cost about 0.8 ms per step.** It built the index tensors on the device and read `lengths.max()` back to the host. Building
-   them on the CPU from the tables' python lengths and moving them in two transfers cut it to about 0.3 ms.
+   them on the CPU from the tables' python lengths and moving them in two transfers cut it to about 0.3 ms (0.17 ms in the final code, after the next change).
 2. **The gather did an extra pass.** Zeroing pad columns with `masked_fill_` after the gather rewrote the whole result. Pointing pad columns at one
-   never-written slot gives zeros for free: append at T=1024 fell from 669 to 286 µs. Measured back to back, with `cat` at T=1024 as a control
+   never-written slot gives zeros for free: append at T=1024 fell from 669 to 286 µs (288 µs in the final code, within run-to-run noise). Measured back to back, with `cat` at T=1024 as a control
    (within 4.0% across the four runs), so it is the code, not the machine.
 3. **A test guard fired on itself.** The random alloc/free/truncate loop asserted that `OutOfBlocks` was exercised, and for seed 0 it never was;
    the pools were too large. I shrank them until exhaustion is routine and made the assertion apply to every seed.
