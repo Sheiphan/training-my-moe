@@ -540,7 +540,7 @@ our MoE and a small Part B on Qwen3-1.7B (dense, so MoE-only topics say "not app
 - `Scheduler` has no model in it; a `Runner` protocol (`PagedRunner` for the real model, a stub for exact schedules) computes logits.
 - Blocks are reserved when the plan is made, so a forward never allocates. The first admission into an empty batch needs no headroom.
 - Liveness constraints checked in the constructor: the pool holds one full sequence; without chunking `max_num_batched_tokens >= max_seq_len` (a preempted request recomputes whole).
-- Per-request seeds and stop *strings* are not in this task; stop token ids are. (Task 13.)
+- Per-request seeds and stop *strings* are not in this task; stop token ids are. (They came in task 13, below.)
 
 **Chunked prefill (task 11, [056](../../../journey_of_a_model/inference-engineering/056-chunked-prefill.md)).** A request always has uncomputed tokens; a decode step is the case where one is left. An iteration gives each running
 request `min(uncomputed, chunk, budget left - decode rows still queued)` tokens and samples a token only when a chunk reaches the end of the request's tokens. Admission still requires the *whole* prompt's blocks and subtracts
@@ -553,5 +553,14 @@ blocks already promised to prompts in flight. With it off the scheduler takes th
 - Only *full* blocks are registered, generated tokens included. Copy-on-write is needed only when a table is rolled back into a registered or shared block (speculative decoding, task 14); ordinary decoding never writes into a full block.
 - **Release order matters:** a table releases blocks leaf first (`BlockPool.release_leaf_first`, default `True`), so the oldest idle block is a leaf and eviction takes tails first. Root first strands every descendant of the first evicted block
   (measured: a shared prefix never hit under churn). The old order stays selectable so the difference can be measured.
+
+**Sampling and streaming (task 13, [058](../../../journey_of_a_model/inference-engineering/058-sampling-and-streaming.md)).**
+- `SamplingParams` gained `seed` and `stop_strings` (both default to "off"). A seeded request owns a CPU `torch.Generator` and draws **one uniform per sampled token**; the id comes from `draw_from_cdf` (inverse CDF on the device),
+  not `torch.multinomial`. Unseeded requests keep the global generator and `multinomial`, bit for bit. (A first version copied the probabilities to the CPU for `multinomial`: dearer at a 152k vocabulary, cheaper at 4k; 058 has the numbers.)
+- Text lives in `qwenmoe/infer/streaming.py`, not in the scheduler: the scheduler still sees only token ids. The engine takes an optional tokenizer, feeds each sampled token to a per-request `TokenStream` and puts the new text in
+  `Event.text`. Stop strings need a tokenizer and are refused without one. A stop token id is a control token (kept in `output_ids`, never shown); a stop string ends the request after its last token was computed, so that token is kept too.
+- The match rule for several stop strings is "the match that ends first, ties to the one that starts first": the only rule whose result does not depend on how the text was cut into pieces.
+- `AsyncEngine` runs `step()` on the event loop's thread (no locking needed, a forward pass blocks other coroutines); a real server (task 18) would run the engine in its own thread.
+- Not built: `n > 1`, log-probabilities, logit bias, constrained decoding, a batched sampler that groups rows with equal settings (the per-row loop costs 5% to 12% of a B=8 step; 058).
 
 **Not built.** A Triton paged-attention kernel (no task builds one; task 19's comparison with a real engine shows what one buys), a single variable-length forward call for mixed iterations (still two calls), swapping to CPU.

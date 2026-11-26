@@ -89,6 +89,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "ENGINE": ("Continuous-batching engine: scheduler, preemption", 55, "infer", None),
     "CHUNK": ("Chunked prefill: long prompts beside decode rows", 56, "infer", None),
     "PREFIX": ("Prefix cache: chained block keys, verified hits, LRU", 57, "infer", None),
+    "STREAM": ("Streaming: per-request seeds, stop strings, incremental detokenization", 58, "infer", None),
 }
 
 GROUPS = [
@@ -150,6 +151,7 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("ENGINE", "CHUNK", "same scheduler, smaller steps", DOT, None), ("PAGED", "CHUNK", "chunks write into blocks", DOT, None),
     ("PAGED", "PREFIX", "shares full blocks", DOT, None), ("CHUNK", "PREFIX", "prefill starts at any token", DOT, None),
     ("ENGINE", "PREFIX", "admission looks up a prefix", DOT, None),
+    ("ENGINE", "STREAM", "each event carries text", DOT, None), ("TOK", "STREAM", "token_bytes", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -286,6 +288,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     57: ("Prefix caching", "chained block keys and why a block's key includes its parent, verified hits and forced collisions, what a hit saves (the cap, idle blocks a hit revives), the exact maximum a shared-prefix workload can save, and how release order decides what eviction strands",
          "qwenmoe/infer/prefix_cache.py, qwenmoe/infer/paged_cache.py",
          "**Reuses 054's block pool, 055's scheduler, 056's prefill-from-any-token and its cost model**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    58: ("Sampling and streaming", "inverse-CDF sampling from one uniform number per token, why a request needs its own random stream, the UTF-8 arithmetic of a token that ends inside a character, and what a stop string forces a stream to hold back",
+         "qwenmoe/infer/streaming.py, qwenmoe/model/generate.py, qwenmoe/infer/engine.py",
+         "**Reuses 055's engine and 007's byte-level BPE**; Part A is `SCALE_300M` (a 4,097-token vocabulary that merged no multi-byte character), Part B is Qwen3-1.7B (052; 152k tokens)."),
 }
 
 
@@ -350,6 +355,7 @@ REFS: dict[str, tuple[str, str]] = {
     "ENGINE": ("qwenmoe/infer/engine.py", r"^class Engine"),
     "CHUNK": ("qwenmoe/infer/scheduler.py", r"^    def _plan_chunked"),
     "PREFIX": ("qwenmoe/infer/prefix_cache.py", r"^class PrefixCache"),
+    "STREAM": ("qwenmoe/infer/streaming.py", r"^class TokenStream"),
 }
 ROOT = HERE.parent.parent
 
@@ -464,6 +470,7 @@ STEPS: dict[str, str] = {
     "ENGINE": r"^## Part 2 — Admission and preemption",
     "CHUNK": r"^## Part 1 — A long prompt in chunks",
     "PREFIX": r"^## Part 1 — A block's key includes its parent",
+    "STREAM": r"^## Part 3 — A token can end inside a character",
 }
 
 
@@ -519,7 +526,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-057): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-058): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming", "#fecdd3", "#be123c"),
 ]
 
 

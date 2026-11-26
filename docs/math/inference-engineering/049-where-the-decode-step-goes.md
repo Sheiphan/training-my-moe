@@ -175,7 +175,7 @@ there is one, belongs to the MoE gather path (task 17) and has to keep greedy ou
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-057). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-058). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -187,7 +187,6 @@ flowchart TB
     TOK["BPE tokenizer"]
     DATA["Data pipeline: pack, split, windows"]
     IDS["input_ids"]
-    STREAM["Incremental BPE trainer + streamed corpus prep"]
   end
   subgraph G_model["Model"]
     EMB["Embedding"]
@@ -298,8 +297,6 @@ flowchart TB
   GEN -.-> KVC
   ROUTER -.-> BAL
   ATTN -.-> SPREAD
-  STREAM -.->|merges, faster| TOK
-  STREAM -.->|int32 tokens| DATA
   SAMPLER -.->|window offsets| DATA
   ROOF -.->|explains its cost| BATCH
   BUDGET -.->|sizes its bytes| KVC
@@ -318,7 +315,7 @@ flowchart TB
   class TOK,DATA,IDS,EMB,FNORM,HEAD,AUXC,N1,POS,ATTN,R1,N2,ROUTER,EXPERTS,SHARED,AUXLOSS,R2,LOSS,OPT,GEN,SCALE foundation
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
-  class STREAM,SAMPLER,ROOF hardware
+  class SAMPLER,ROOF hardware
   class BUDGET,BENCH inference
   class PROF cur
   class DESC desc

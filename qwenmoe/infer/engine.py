@@ -33,6 +33,7 @@ from qwenmoe.infer.paged_cache import BlockPool, build_paged_kv_cache
 from qwenmoe.infer.prefix_cache import PrefixCache
 from qwenmoe.infer.request import Request, SamplingParams
 from qwenmoe.infer.scheduler import Scheduler
+from qwenmoe.infer.streaming import TokenStream
 from qwenmoe.model.attention import build_padding_mask
 from qwenmoe.model.generate import _sample_next
 from qwenmoe.model.transformer import QwenMoEModel
@@ -95,18 +96,22 @@ class PagedRunner:
 
 @dataclass
 class Event:
-    """One thing a client would see. `token_id` is None for an abort; `finished` marks the last event of a request."""
+    """One thing a client would see. `token_id` is None for an abort; `finished` marks the last event of a request.
+    `text` (task 13) is the new text this event lets the client show: empty when the engine has no tokenizer, and
+    empty while text is held back in case it becomes a stop string (the last event releases what was held)."""
     request_id: int
     time: float
     token_id: int | None = None
     finished: bool = False
     reason: str | None = None
+    text: str = ""
 
 
 class Engine:
     def __init__(self, runner: Runner, pool: BlockPool, config: EngineConfig, max_seq_len: int, clock: Clock | None = None,
-                 stats_sink: Callable[[dict], None] | None = None):
+                 stats_sink: Callable[[dict], None] | None = None, tokenizer=None):
         self.runner, self.pool, self.config, self.max_seq_len = runner, pool, config, max_seq_len
+        self.tokenizer = tokenizer                                 # task 13: turns tokens into the text of `Event.text`; needed for stop strings
         self.clock = clock or MonotonicClock()
         if config.prefix_caching and pool.prefix_cache is None:
             PrefixCache(pool)                                      # attaches itself to the pool
@@ -120,10 +125,10 @@ class Engine:
 
     @classmethod
     def from_model(cls, model: QwenMoEModel, config: EngineConfig, clock: Clock | None = None,
-                   stats_sink: Callable[[dict], None] | None = None) -> "Engine":
+                   stats_sink: Callable[[dict], None] | None = None, tokenizer=None) -> "Engine":
         config.check_fits(model.config)
         pool = BlockPool(config.num_blocks, config.block_size)
-        return cls(PagedRunner(model, pool), pool, config, model.config.max_seq_len, clock, stats_sink)
+        return cls(PagedRunner(model, pool), pool, config, model.config.max_seq_len, clock, stats_sink, tokenizer)
 
     # ---- the client side -----------------------------------------------------------------
     def add_request(self, prompt_ids: list[int], params: SamplingParams | None = None, *, arrival_time: float | None = None,
@@ -132,6 +137,12 @@ class Engine:
         r = Request(id=self._next_id, prompt_ids=list(prompt_ids), params=params or SamplingParams(),
                     arrival_time=self.clock.now() if arrival_time is None else arrival_time,
                     priority=priority, timeout_s=timeout_s)
+        if r.params.stop_strings and self.tokenizer is None:
+            raise ValueError("stop_strings need an Engine built with a tokenizer (the engine compares text, not ids)")
+        if r.params.seed is not None:
+            r.generator = torch.Generator().manual_seed(r.params.seed)      # CPU generator: the same draws on every device
+        if self.tokenizer is not None:
+            r.stream = TokenStream(self.tokenizer, r.params.stop_strings)
         self.scheduler.add(r)                                       # may raise QueueFull / ValueError: then the id is not used
         self._next_id += 1
         self.requests[r.id] = r
@@ -153,7 +164,7 @@ class Engine:
         for r in plan.retired:
             if r.state == "aborted":
                 r.finish_time = now
-                events.append(Event(r.id, now, None, True, r.finish_reason))
+                events.append(Event(r.id, now, None, True, r.finish_reason, r.stream.flush() if r.stream is not None else ""))
         n_finished = 0
         n_partial = 0
         if plan.prefill:
@@ -197,12 +208,13 @@ class Engine:
         if all(r.params.greedy_plain for r in reqs):
             tokens = logits.argmax(dim=-1).tolist()                  # one device-to-host copy for the whole batch
         else:
-            tokens = []
-            for r, row in zip(reqs, logits):
+            drawn = []
+            for r, row in zip(reqs, logits):                         # each row with its own settings and its own generator ...
                 p = r.params
                 history = torch.tensor(r.tokens, device=logits.device) if p.repetition_penalty != 1.0 else None
-                tokens.append(int(_sample_next(row[None], p.temperature, p.top_k, p.top_p, p.min_p,
-                                               p.repetition_penalty, history)[0, 0]))
+                drawn.append(_sample_next(row[None], p.temperature, p.top_k, p.top_p, p.min_p,
+                                          p.repetition_penalty, history, generator=r.generator))
+            tokens = torch.cat(drawn, dim=0)[:, 0].tolist()          # ... and one device-to-host copy for all of them (task 13)
         t = self.clock.now()                                         # after the copy: the device has finished
         done = 0
         for r, tok in zip(reqs, tokens):
@@ -210,10 +222,20 @@ class Engine:
             r.token_times.append(t)
             r.num_computed_tokens = r.block_table.length
             reason = self._finish_reason(r, tok)
+            text = ""
+            if r.stream is not None:
+                if tok in r.params.stop_token_ids:
+                    text = r.stream.flush()                        # a control token: kept in output_ids, never shown
+                else:
+                    text, hit = r.stream.push(tok)
+                    if hit:
+                        reason = "stop"                            # a stop string completed: it and the held text are dropped
+                    elif reason:
+                        text += r.stream.flush()                   # ended for another reason: held text was ordinary text
             if reason:
                 r.state, r.finish_reason, r.finish_time = "finished", reason, t
                 done += 1
-            events.append(Event(r.id, t, tok, reason is not None, reason))
+            events.append(Event(r.id, t, tok, reason is not None, reason, text))
         return done
 
     def _finish_reason(self, r: Request, token: int) -> str | None:

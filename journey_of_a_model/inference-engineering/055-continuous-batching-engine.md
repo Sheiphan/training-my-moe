@@ -72,9 +72,9 @@ flowchart TD
 
 ## How it works
 
-- **Layers.** `Scheduler` ([scheduler.py:117](../../qwenmoe/infer/scheduler.py#L117)) decides and touches no model. A `Runner` computes logits; [`PagedRunner`](../../qwenmoe/infer/engine.py#L54) runs the real model
+- **Layers.** `Scheduler` ([scheduler.py:117](../../qwenmoe/infer/scheduler.py#L117)) decides and touches no model. A `Runner` computes logits; [`PagedRunner`](../../qwenmoe/infer/engine.py#L55) runs the real model
   with every request's keys and values in the shared pool (task 9), re-pointing the paged batch at a different set of block tables each call (`PagedBatch.rebind`, and `begin_step(..., extend=False)` because the
-  scheduler already reserved the slots). A stub runner with fixed logits lets the tests assert exact schedules. [`Engine.step`](../../qwenmoe/infer/engine.py#L149) ties them together.
+  scheduler already reserved the slots). A stub runner with fixed logits lets the tests assert exact schedules. [`Engine.step`](../../qwenmoe/infer/engine.py#L160) ties them together.
 - **Blocks are reserved when the plan is made**, so a forward never allocates and never fails for want of a block.
 - **Liveness.** The constructor requires `max_num_batched_tokens ≥ max_seq_len` (a preempted request recomputes everything in one iteration) and a pool that holds one full sequence (so the best request can always
   progress by evicting the rest). The first admission into an empty batch needs no headroom, otherwise a request needing the whole pool could never run.

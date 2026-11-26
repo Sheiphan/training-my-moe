@@ -233,6 +233,17 @@ class ByteBPETokenizer:
             ids.extend(encoded)
         return ids
 
+    def token_bytes(self, token_id: int) -> bytes:
+        """The raw bytes one token stands for (empty for the reserved document separator). A token may end in the
+        middle of a UTF-8 character: this is what a streaming detokenizer needs and `decode` of one id cannot give
+        (inference spec task 13)."""
+        if token_id == self.eos_id:
+            return b""
+        try:
+            return self._vocab[token_id]
+        except KeyError:
+            raise ValueError(f"token id {token_id} out of range for vocab_size={self.vocab_size}") from None
+
     def decode(self, ids: list[int]) -> str:
         eos_id = self.eos_id
         try:

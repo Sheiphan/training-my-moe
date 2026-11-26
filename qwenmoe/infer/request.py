@@ -12,14 +12,18 @@ the pool at the start of the next iteration. A preempted request returns to `wai
 arrival time, so being evicted never sends it to the back of the queue (math doc 055).
 
 Sampling here is what `generate()` offers per request (temperature, top-k/p, min-p, repetition penalty, a
-token limit and stop token ids). A per-request random seed and stop *strings* are task 13's streaming API;
-they are not here, so a sampled (temperature > 0) request draws from the global generator and is not
-reproducible. Greedy requests are, and greedy is what the oracle tests use.
+token limit, stop token ids), plus, since task 13, a random `seed` and stop *strings*. A request with a seed owns
+a `torch.Generator` seeded from it and draws exactly one number per sampled token from it, so its output does not
+depend on which other requests share its iterations (math doc 058). Without a seed a sampled request draws from
+the global generator, as before. Stop strings need a tokenizer (the engine is given one) and hold back any text
+that might still turn into a stop string (`qwenmoe/infer/streaming.py`).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Literal
+
+import torch
 
 from qwenmoe.infer.paged_cache import BlockTable
 
@@ -39,6 +43,8 @@ class SamplingParams:
     min_p: float | None = None
     repetition_penalty: float = 1.0
     stop_token_ids: tuple[int, ...] = ()  # a generated token in this set ends the request (and is kept)
+    seed: int | None = None               # task 13: a private random stream for this request (only matters when temperature > 0)
+    stop_strings: tuple[str, ...] = ()    # task 13: text that ends the request; it and anything after it is never shown
 
     def __post_init__(self) -> None:
         if self.max_new_tokens < 1:
@@ -53,6 +59,10 @@ class SamplingParams:
             raise ValueError(f"min_p must be in (0, 1], got {self.min_p}")
         if self.repetition_penalty <= 0:
             raise ValueError(f"repetition_penalty must be > 0, got {self.repetition_penalty}")
+        if isinstance(self.stop_strings, str):
+            raise ValueError("stop_strings must be a tuple of strings, not one string")
+        if any(not isinstance(s, str) or s == "" for s in self.stop_strings):
+            raise ValueError(f"every stop string must be a non-empty string, got {self.stop_strings!r}")
 
     @property
     def greedy_plain(self) -> bool:
@@ -81,6 +91,8 @@ class Request:
     finish_time: float | None = None
     n_preemptions: int = 0
     n_recomputed_tokens: int = 0          # tokens prefilled again after a preemption
+    generator: torch.Generator | None = None   # task 13: this request's random stream (from `params.seed`), advanced once per sampled token
+    stream: object | None = None          # task 13: its `TokenStream` (text deltas, stop strings), when the engine has a tokenizer
 
     @property
     def tokens(self) -> list[int]:

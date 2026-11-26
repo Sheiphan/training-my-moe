@@ -227,7 +227,7 @@
     copy-on-write, hit rate vs TTFT, the eviction policy's failure modes.
   - Syllabus week 6. _Requirements: 4_
 
-- [ ] 13. Per-request sampling and streaming
+- [x] 13. Per-request sampling and streaming
   - `Request` carries `SamplingParams`; the engine applies them per row using
     the existing `_sample_next` logic; per-request `torch.Generator` from the
     seed; `qwenmoe/infer/streaming.py` with incremental detokenization (no

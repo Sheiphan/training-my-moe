@@ -351,7 +351,7 @@ Part 4).
 
 We apply this to `_sample_next`'s real pipeline, which computes `filter_min_p`
 on `scaled_logits = next_logits / temperature`
-([`generate.py:123-129`](../../../qwenmoe/model/generate.py#L123)) — so our
+([`generate.py:123-129`](../../../qwenmoe/model/generate.py#L144)) — so our
 input is **the same `z_pen` from Part 2**, scaled by temperature. Nothing
 new is invented: we take the *one* vector this doc has built so far and ask
 what a real decode step would do with it at two different temperatures.
@@ -535,7 +535,7 @@ apply_repetition_penalty(penalty=-1.0) -> ValueError: repetition_penalty must be
 
 ## Part 4 — Composition inside `_sample_next`
 
-Code ([`generate.py:99-131`](../../../qwenmoe/model/generate.py#L99)):
+Code ([`generate.py:99-131`](../../../qwenmoe/model/generate.py#L112)):
 
 ```python
 def _sample_next(next_logits, temperature, top_k, top_p, min_p=None,
@@ -698,7 +698,7 @@ We reuse — **not re-derive** — the exact `QwenMoEModel` that
 `C`=3, `D`=4, `E`=5), the same 3-character prompt `"DAD"` → `[4, 1, 4]`,
 and the same `max_seq_len=6` (so, as in 011, exactly 3 new tokens get
 generated before the context cap stops the loop —
-[`generate.py:197-199`](../../../qwenmoe/model/generate.py#L197)).
+[`generate.py:197-199`](../../../qwenmoe/model/generate.py#L226)).
 
 **011's finding, cited not repeated:** with `temperature=0.0` and no
 repetition penalty, greedy decoding locks onto `D` and produces
@@ -730,7 +730,7 @@ $$
 
 `generated_ids = [[4, 1, 4]]` (the prompt itself — `generate()` passes the
 *whole* `sequence`, prompt included, to `apply_repetition_penalty` every
-step: [`generate.py:210-213`](../../../qwenmoe/model/generate.py#L210)), so
+step: [`generate.py:210-213`](../../../qwenmoe/model/generate.py#L239)), so
 $\text{seen} = \{1, 4\}$: `A` and `D`.
 
 $$
@@ -988,7 +988,7 @@ in this document was computed by hand without the real
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-057). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-058). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

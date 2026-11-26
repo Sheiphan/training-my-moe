@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-057). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-058). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -13,7 +13,6 @@ flowchart TB
     TOK["BPE tokenizer"]
     DATA["Data pipeline: pack, split, windows"]
     IDS["input_ids"]
-    STREAM["Incremental BPE trainer + streamed corpus prep"]
   end
   subgraph G_model["Model"]
     EMB["Embedding"]
@@ -57,6 +56,7 @@ flowchart TB
   subgraph G_infer["Inference"]
     GEN["generate(): decode loop"]
     SAMP["min-p + repetition penalty"]
+    STREAM["Streaming: per-request seeds, stop strings, incremental detokenization"]
     BUDGET["KV budget + decode roofline: bytes, FLOPs, floor"]
     BENCH["Benchmark harness: percentiles, open vs closed loop"]
     PROF["Decode profile: 60 host syncs per step"]
@@ -162,6 +162,8 @@ flowchart TB
   PAGED -.->|shares full blocks| PREFIX
   CHUNK -.->|prefill starts at any token| PREFIX
   ENGINE -.->|admission looks up a prefix| PREFIX
+  ENGINE -.->|each event carries text| STREAM
+  TOK -.->|token_bytes| STREAM
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -172,8 +174,8 @@ flowchart TB
   class TOK,DATA,IDS,EMB,FNORM,HEAD,AUXC,N1,POS,ATTN,R1,N2,ROUTER,EXPERTS,SHARED,AUXLOSS,R2,LOSS,OPT,GEN,SCALE foundation
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
-  class STREAM,SAMPLER,ROOF hardware
-  class BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX inference
+  class SAMPLER,ROOF hardware
+  class STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -217,7 +219,7 @@ flowchart TB
 | bf16 autocast | [024 · Part 3 — torch.autocast: derive the policy, then ...](moe-modernization/024-mixed-precision-and-z-loss.md#part-3--torchautocast-derive-the-policy-then-measure-it-on-the-real-model) | [journal 024](../../journey_of_a_model/moe-modernization/024-mixed-precision-and-z-loss.md) | [`qwenmoe/train/trainer.py:264`](../../qwenmoe/train/trainer.py#L264) |
 | Output z-loss | [024 · Part 5 — Cross-entropy's shift-invariance (the pr...](moe-modernization/024-mixed-precision-and-z-loss.md#part-5--cross-entropys-shift-invariance-the-proof-and-the-z-loss-on-real-numbers) | [journal 024](../../journey_of_a_model/moe-modernization/024-mixed-precision-and-z-loss.md) | [`qwenmoe/train/trainer.py:220`](../../qwenmoe/train/trainer.py#L220) |
 | Gradient accumulation (fair re-match) | [038 · Part 4 — The aux-loss does not decompose the same...](moe-modernization/038-gradient-accumulation-fair-rematch.md#part-4--the-aux-loss-does-not-decompose-the-same-way) | [journal 038](../../journey_of_a_model/moe-modernization/038-gradient-accumulation-fair-rematch.md) | [`qwenmoe/train/trainer.py:214`](../../qwenmoe/train/trainer.py#L214) |
-| generate(): decode loop | [011 · Part 2 — generate, one line at a time](qwen-moe-from-scratch/011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:135`](../../qwenmoe/model/generate.py#L135) |
+| generate(): decode loop | [011 · Part 2 — generate, one line at a time](qwen-moe-from-scratch/011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:159`](../../qwenmoe/model/generate.py#L159) |
 | min-p + repetition penalty | [030 · Part 3 — filter_min_p, line by line, adaptivity d...](moe-modernization/030-min-p-and-repetition-penalty.md#part-3--filter_min_p-line-by-line-adaptivity-derived-exactly) | [journal 030](../../journey_of_a_model/moe-modernization/030-min-p-and-repetition-penalty.md) | [`qwenmoe/model/generate.py:53`](../../qwenmoe/model/generate.py#L53) |
 | Scaling utils: count_params, Chinchilla budget | [009 · Part 4 — count_params: the walk](qwen-moe-from-scratch/009-scaling-law-utilities.md#part-4--count_params-the-walk) | [journal 009](../../journey_of_a_model/qwen-moe-from-scratch/009-scaling-law-utilities.md) | [`qwenmoe/train/scaling.py:47`](../../qwenmoe/train/scaling.py#L47) |
 | Multi-seed bands, param-matched d_ff | [032 · Part 3 — The code, line by line](moe-modernization/032-multi-seed-and-param-matched-ablations.md#part-3--the-code-line-by-line) | [journal 032](../../journey_of_a_model/moe-modernization/032-multi-seed-and-param-matched-ablations.md) | [`qwenmoe/train/compare.py:160`](../../qwenmoe/train/compare.py#L160) |
@@ -226,7 +228,7 @@ flowchart TB
 | Expert load, CV, routing entropy | [035 · Part 3 — Expert load, coefficient of variation, a...](moe-modernization/035-modernized-presets-training-run.md#part-3--expert-load-coefficient-of-variation-and-routing-entropy-derived-from-zero) | [journal 035](../../journey_of_a_model/moe-modernization/035-modernized-presets-training-run.md) | [`scripts/export_trace.py:198`](../../scripts/export_trace.py#L198) |
 | Attention-logit spread | [036 · Part 2 — The forward pass, then the new operations](moe-modernization/036-attention-logit-spread.md#part-2--the-forward-pass-then-the-new-operations) | [journal 036](../../journey_of_a_model/moe-modernization/036-visualizations-for-the-modernized-model.md) | [`scripts/export_trace.py:198`](../../scripts/export_trace.py#L198) |
 | Capacity check: params, memory, KV | [037 · Part 2 — estimate_params: parameter counting with...](moe-modernization/037-scale-presets-and-capacity-check.md#part-2--estimate_params-parameter-counting-without-building-a-model) | [journal 037](../../journey_of_a_model/moe-modernization/037-scale-presets-and-capacity-check.md) | [`scripts/check_capacity.py:172`](../../scripts/check_capacity.py#L172) |
-| Incremental BPE trainer + streamed corpus prep | [039 · Part 3 — The pair table, and why updating it equa...](moe-modernization/039-bpe-incremental-counts-and-streaming.md#part-3--the-pair-table-and-why-updating-it-equals-recounting-it) | [journal 039](../../journey_of_a_model/moe-modernization/039-real-pretraining-data-and-a-usable-bpe.md) | [`qwenmoe/tokenizer/bpe.py:104`](../../qwenmoe/tokenizer/bpe.py#L104) |
+| Streaming: per-request seeds, stop strings, incremental detokenization | [058 · Part 3 — A token can end inside a character (HAND...](inference-engineering/058-sampling-and-streaming.md#part-3--a-token-can-end-inside-a-character-hand-then-the-real-detokenizer) | [journal 058](../../journey_of_a_model/inference-engineering/058-sampling-and-streaming.md) | [`qwenmoe/infer/streaming.py:133`](../../qwenmoe/infer/streaming.py#L133) |
 | StepOffsetSampler + checkpoint retention | [041 · Part 2 — Resume is a pure function](moe-modernization/041-step-offset-sampler-and-long-run-arithmetic.md#part-2--resume-is-a-pure-function) | [journal 041](../../journey_of_a_model/moe-modernization/041-a-run-that-survives-the-night.md) | [`qwenmoe/data/sampler.py:56`](../../qwenmoe/data/sampler.py#L56) |
 | MFU + roofline: why the MoE dispatch is slow | [044 · Part 4 — The roofline](moe-modernization/044-mfu-and-the-roofline.md#part-4--the-roofline) | [journal 044](../../journey_of_a_model/moe-modernization/044-forty-five-minutes-on-a-real-h100.md) | [`qwenmoe/model/moe.py:322`](../../qwenmoe/model/moe.py#L322) |
 | KV budget + decode roofline: bytes, FLOPs, floor | [047 · Part 4 — One decode step, and the roofline](inference-engineering/047-kv-budget-and-the-roofline.md#part-4--one-decode-step-and-the-roofline) | [journal 047](../../journey_of_a_model/inference-engineering/047-the-kv-budget-and-the-decode-roofline.md) | [`qwenmoe/infer/budget.py:255`](../../qwenmoe/infer/budget.py#L255) |
@@ -237,7 +239,7 @@ flowchart TB
 | Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](inference-engineering/052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../journey_of_a_model/inference-engineering/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:196`](../../qwenmoe/infer/hf_import.py#L196) |
 | Batched generation: slots, padding waste, roofline check | [053 · Part 1 — Slots: what a left-padded batch computes...](inference-engineering/053-batched-generation.md#part-1--slots-what-a-left-padded-batch-computes-hand-then-the-real-code) | [journal 053](../../journey_of_a_model/inference-engineering/053-batched-generation.md) | [`qwenmoe/infer/batch.py:60`](../../qwenmoe/infer/batch.py#L60) |
 | Paged KV cache: blocks, block tables, gather | [054 · Part 1 — Internal fragmentation: at most b-1 slot...](inference-engineering/054-paged-kv-cache.md#part-1--internal-fragmentation-at-most-b-1-slots-per-sequence-hand) | [journal 054](../../journey_of_a_model/inference-engineering/054-paged-kv-cache.md) | [`qwenmoe/infer/paged_cache.py:39`](../../qwenmoe/infer/paged_cache.py#L39) |
-| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](inference-engineering/055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:106`](../../qwenmoe/infer/engine.py#L106) |
+| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](inference-engineering/055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:110`](../../qwenmoe/infer/engine.py#L110) |
 | Chunked prefill: long prompts beside decode rows | [056 · Part 1 — A long prompt in chunks, beside decoding...](inference-engineering/056-chunked-prefill.md#part-1--a-long-prompt-in-chunks-beside-decoding-requests-hand) | [journal 056](../../journey_of_a_model/inference-engineering/056-chunked-prefill.md) | [`qwenmoe/infer/scheduler.py:201`](../../qwenmoe/infer/scheduler.py#L201) |
 | Prefix cache: chained block keys, verified hits, LRU | [057 · Part 1 — A block's key includes its parent (HAND)](inference-engineering/057-prefix-caching.md#part-1--a-blocks-key-includes-its-parent-hand) | [journal 057](../../journey_of_a_model/inference-engineering/057-prefix-caching.md) | [`qwenmoe/infer/prefix_cache.py:49`](../../qwenmoe/infer/prefix_cache.py#L49) |
 

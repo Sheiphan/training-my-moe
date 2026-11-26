@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>QwenMoE — What a stream must hold back</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  color-scheme: light;
+  --paper:#F5F1E6; --sheet:#FBF9F3; --well:#EFEADC;
+  --ink:#1E2430; --ink-2:#555B66; --rule:#D8D0BC; --accent:#1F4E8C;
+  --held:#F3E3B5; --held-ink:#6b4a00; --bad:#B3261E; --ok:#1F7A4A;
+  --display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+*{box-sizing:border-box}
+html,body{background:var(--paper)}
+body{margin:0;color:var(--ink);font:15px/1.55 var(--body);-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-underline-offset:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+code{font-family:var(--mono);font-size:.86em;background:var(--well);padding:.08em .35em;border-radius:3px}
+.wrap{max-width:1040px;margin:0 auto;padding-inline:20px;padding-block:32px 72px;display:grid;gap:36px}
+.eyebrow{font:500 11.5px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+header{display:grid;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:22px}
+h1{font:700 clamp(30px,5vw,44px)/1.04 var(--display);letter-spacing:-.015em;margin:0;text-wrap:balance}
+.lede{margin:0;max-width:68ch;color:var(--ink-2);font-size:16px}
+h2{font:700 24px/1.1 var(--display);margin:0 0 6px}
+.sub{margin:0 0 14px;color:var(--ink-2);font-size:14.5px;max-width:74ch}
+.panel{background:var(--sheet);border:1px solid var(--rule);border-radius:8px;padding:18px 20px;display:grid;gap:14px;min-width:0}
+label{display:grid;gap:5px;font:500 12px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--ink-2)}
+input[type=text],textarea,select{font:15px var(--mono);color:var(--ink);background:#fff;border:1px solid var(--rule);border-radius:6px;padding:8px 10px;width:100%;text-transform:none;letter-spacing:0}
+textarea{min-height:64px;resize:vertical}
+.row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 13.5px var(--body);background:var(--ink);color:var(--paper);border:0;border-radius:6px;padding:7px 12px;cursor:pointer}
+button:hover{background:var(--accent)}
+button.alt{background:var(--well);color:var(--ink);border:1px solid var(--rule)}
+button.alt:hover{border-color:var(--accent);background:var(--well)}
+.tablewrap{overflow-x:auto;border:1px solid var(--rule);border-radius:8px;background:#fff}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 11px;border-bottom:1px solid var(--rule);vertical-align:top;white-space:pre-wrap}
+tr:last-child td{border-bottom:none}
+th{font:500 11px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2);background:var(--well);white-space:nowrap}
+td.mono,.out{font-family:var(--mono)}
+td.flag{background:#FBE6E3} td.held{background:var(--held);color:var(--held-ink)}
+.bad{color:var(--bad);font-weight:700;background:#FBE6E3;border-radius:2px}
+.ws{color:var(--ink-2);opacity:.9}
+.nil{color:var(--ink-2);font-style:italic;font-size:.9em}
+.outs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.box{border:1px solid var(--rule);border-radius:6px;background:#fff;padding:10px 12px;min-width:0}
+.box h3{margin:0 0 6px;font:500 11px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2)}
+.out{font-size:16px;overflow-wrap:anywhere;white-space:pre-wrap;min-height:1.6em}
+.note{margin:0;font-size:14px;color:var(--ink-2)}
+.status{margin:0;font-size:14px}
+.key{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--ink-2)}
+.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.read{display:flex;flex-wrap:wrap;gap:10px}
+.read a{background:var(--sheet);border:1px solid var(--rule);border-radius:8px;padding:9px 13px;text-decoration:none;color:var(--ink);font-size:14px}
+.read a:hover{border-color:var(--accent)}
+.foot{font-size:13px;color:var(--ink-2);border-top:1px solid var(--rule);padding-top:14px;margin:0}
+@media (max-width:720px){.row,.row2,.outs{grid-template-columns:1fr}}
+</style></head>
+<body>
+<div class="wrap">
+  <header>
+    <p class="eyebrow"><a href="../index.html">All pages</a> &middot; Inference engineering &middot; task 13</p>
+    <h1>What a stream must hold back</h1>
+    <p class="lede">A language model produces <em>tokens</em>. A client wants <em>text</em>, a little at a time, and wants generation to stop at a string it chose. Both are problems about the edge of what is known so far, and both have the same
+    shape: <strong>do not show what might still change.</strong> Everything below is computed in your browser by <code>site/streaming/js/streaming.js</code>, a port of
+    <code>qwenmoe/infer/streaming.py</code> that a test replays against the real Python code. No number on this page is typed in.</p>
+  </header>
+
+  <section aria-labelledby="utf-h">
+    <h2 id="utf-h">1. A token can end inside a character</h2>
+    <p class="sub">A byte-level tokenizer works on UTF-8 bytes, and the euro sign <code>&euro;</code> is three of them (<code>E2 82 AC</code>). A vocabulary that never merged them spends three tokens on it. Decode one of the first two on its own and you get
+    <span class="bad">&#xfffd;</span>, the replacement character, which a client can never repair. An incremental decoder keeps the unfinished bytes and shows a character only when its last byte arrives. Change the text, or how many bytes each token holds.</p>
+    <div class="panel">
+      <div class="row">
+        <label><span>Text</span> <input id="utf-text" type="text" value="5&euro;! caf&eacute; &#x65E5;&#x672C; &#x1F60A;" autocomplete="off" spellcheck="false"></label>
+        <label><span>Bytes per token</span>
+          <select id="utf-size"><option value="1" selected>1 (one token per byte)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+        </label>
+      </div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>#</th><th>token's bytes</th><th>decoded alone</th><th>incremental stream shows</th></tr></thead>
+        <tbody id="utf-rows"></tbody>
+      </table></div>
+      <div class="key"><span><i style="background:#FBE6E3"></i>token broken on its own</span><span><i style="background:var(--held)"></i>nothing shown yet (waiting for the rest of the character)</span></div>
+      <div class="outs">
+        <div class="box"><h3>Server that decodes each token alone</h3><div class="out" id="utf-naive"></div></div>
+        <div class="box"><h3>Incremental detokenizer</h3><div class="out" id="utf-stream"></div></div>
+      </div>
+      <p class="status" id="utf-summary" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="stop-h">
+    <h2 id="stop-h">2. A stop string can span tokens</h2>
+    <p class="sub">The client asked to stop at <code>STOP</code>. When <code>ST</code> arrives it <em>might</em> become <code>STOP</code>, and a stream cannot take back what it has shown. So the filter holds back the longest suffix of the text that
+    could still begin a stop string, and releases it if the next piece says it was ordinary text. Separate the pieces the model produced with <code>|</code>; one stop string per line. Write <code>\n</code> for a newline, <code>\t</code> for a tab and <code>\\</code> for a backslash.</p>
+    <div class="panel">
+      <div class="presets" role="group" aria-label="Examples">
+        <button class="alt" data-preset="stop">STOP across three pieces</button>
+        <button class="alt" data-preset="notstop">a prefix that is not a stop</button>
+        <button class="alt" data-preset="overlap">overlap: aab in aaab</button>
+        <button class="alt" data-preset="endfirst">two strings: the match that ends first</button>
+        <button class="alt" data-preset="chat">a chat turn marker</button>
+      </div>
+      <div class="row2">
+        <label><span>Stop strings (one per line)</span> <textarea id="stops" spellcheck="false">STOP</textarea></label>
+        <label><span>Pieces, separated by <code>|</code></span> <input id="pieces" type="text" value="ab ST|O|P and more" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <p class="status" id="stop-error" style="color:var(--bad)"></p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>#</th><th>fed</th><th>held + fed</th><th>shown now</th><th>held back</th><th>stopped?</th></tr></thead>
+        <tbody id="stop-rows"></tbody>
+      </table></div>
+      <div class="key"><span><i style="background:var(--held)"></i>held back: might still become a stop string</span></div>
+      <div class="outs">
+        <div class="box"><h3>Shown in total</h3><div class="out" id="stop-total"></div></div>
+        <div class="box"><h3>The text cut at the first stop (the rule, one character at a time)</h3><div class="out" id="stop-ref"></div></div>
+      </div>
+      <p class="status"><strong id="stop-check" aria-live="polite"></strong> <span id="stop-matched"></span> <span class="note" id="stop-bound"></span></p>
+      <div class="presets">
+        <button id="every-btn" type="button">Try every way of cutting this text</button>
+        <span class="status" id="every" aria-live="polite"></span>
+      </div>
+      <p class="note">The result must not depend on where the model's tokens happened to fall. With two stop strings that end at different places, the rule is: stop at the match that <em>ends first</em> (ties to the one that starts first). The last button checks
+      every cutting of the text; the Python tests check every text up to 7 characters over three letters, ten stop sets and every cutting (1,679,620 cases).</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="read-h">
+    <h2 id="read-h">Read alongside</h2>
+    <div class="read">
+      <a href="../../journey_of_a_model/inference-engineering/058-sampling-and-streaming.md">Journal 058: the story, the measurements and what went wrong</a>
+      <a href="../../docs/math/inference-engineering/058-sampling-and-streaming.md">Math doc 058: every number by hand</a>
+      <a href="../../qwenmoe/infer/streaming.py">streaming.py: the Python this page ports</a>
+      <a href="js/streaming.js">streaming.js: the logic on this page</a>
+    </div>
+  </section>
+
+  <p class="foot">Opens straight from disk with no server. Fonts come from the internet; without a connection the page falls back to system fonts. <code>tests/test_site_streaming.py</code> runs <code>streaming.js</code> under Node and compares it step by step with the real Python filter.</p>
+</div>
+<script src="js/streaming.js"></script>
+<script src="js/app.js"></script>
+</body></html>
