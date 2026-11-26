@@ -25,6 +25,7 @@ from qwenmoe.model.attention import build_padding_mask
 ROOT = Path(__file__).resolve().parents[1]
 LOGIC = ROOT / "site" / "inference" / "js" / "course-logic.js"
 PRESETS = ROOT / "site" / "inference" / "js" / "presets.js"
+UI = ROOT / "site" / "inference" / "js" / "course-ui.js"
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
 
 DRIVER = r"""
@@ -57,6 +58,12 @@ def builder():
     sys.modules["build_inference_course"] = mod
     spec.loader.exec_module(mod)
     return mod
+
+
+def test_the_course_ui_script_parses():
+    """A parse error leaves every calculator as an empty widget."""
+    p = subprocess.run(["node", "--check", str(UI)], capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
 
 
 @pytest.fixture(scope="module")
@@ -378,3 +385,22 @@ def test_draw_from_cdf_matches_the_real_sampler():
         calls.append({"fn": "drawFromCdf", "args": [probs, u]})
         wants.append(int(draw_from_cdf(torch.tensor([probs], dtype=torch.float64), torch.tensor([[u]], dtype=torch.float64))[0, 0]))
     assert [r["id"] for r in node(calls)] == wants
+
+
+# ---- every script the course loads must at least parse (a syntax error blanks every widget on every page) ---------------------------------
+
+def test_every_course_script_parses():
+    for js in sorted((ROOT / "site" / "inference" / "js").glob("*.js")):
+        p = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True)
+        assert p.returncode == 0, f"{js.name}: {p.stderr}"
+
+
+def test_the_course_ui_script_references_no_widget_the_lessons_do_not_use_and_vice_versa():
+    import re
+    ui = (ROOT / "site" / "inference" / "js" / "course-ui.js").read_text()
+    built = set(re.findall(r"mounts\.(\w+) = ", ui))
+    used = set()
+    for page in (ROOT / "site" / "inference").glob("[0-9]*.html"):
+        used |= set(re.findall(r'data-widget="(\w+)"', page.read_text()))
+    assert used <= built, f"lesson pages ask for widgets with no builder: {used - built}"
+    assert built <= used, f"widgets built but never placed on a lesson: {built - used}"

@@ -120,7 +120,7 @@
       const r = L.lindley(a, +svc.value);
       out.textContent = "";
       out.append(table(["request", "arrival", "start", "wait", "finish"], a.map((x, i) => [String(i + 1), fmt(x), fmt(r.start[i]), fmt(r.wait[i]), fmt(r.finish[i])])));
-      const rho = +lam.value * +es.value, w = L.pkWait(+lam.value, +es.value, +es.value ** 2);
+      const rho = +lam.value * +es.value, w = L.pkWait(+lam.value, +es.value, (+es.value) ** 2);
       pk.textContent = "";
       pk.append(stat("utilization ρ = λ·E[S]", fmt(rho, 3), rho >= 1), stat("mean wait (constant service)", rho >= 1 ? "unbounded" : fmt(w, 3) + " s", true));
       curve.textContent = "";
