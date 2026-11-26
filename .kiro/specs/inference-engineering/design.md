@@ -111,7 +111,7 @@ def forward(self, input_ids, targets=None, kv_caches=None, position_offset=0,
 `positions=None` takes today's code path unchanged. With `positions` given,
 the positional module must accept a `(B, S)` tensor. Whether `RoPE`,
 `NoPE` and `ALiBi` in `model/positional.py` already broadcast over a batch
-dimension is **not assumed**; task 2 reads that module and either confirms
+dimension is **not assumed**; task 6 reads that module and either confirms
 it or extends it, behind the same default-identical test.
 
 `attn_mask` composes with the existing `document_mask` the same way: an
@@ -149,7 +149,8 @@ row, with the matching `attn_mask` supplied by the engine). This
 gather-then-attend design is simple and correct. It is **not** how vLLM does
 it (a fused paged-attention kernel reads blocks in place), and it copies the
 whole prefix on every decode step. That copy is a known, deliberate cost; the
-benchmark in task 7 measures it and task 14 compares against the real kernel.
+benchmark in task 9 measures it against `torch.cat` (journal 054) and task 19's comparison with a real engine
+shows what a fused kernel buys.
 A Triton paged-attention kernel is a stretch goal behind `[GPU]`, not part of
 the required path.
 
@@ -494,7 +495,7 @@ differ slightly from the reference; fp32 does not.
    outputs differ from the single-request oracle and the failure looks like a
    numerical bug. The oracle test with a MoE config catches it.
 2. **Per-row positions in `positional.py`** may not broadcast over batch.
-   Task 2 starts by reading it; if ALiBi's bias is built for one shared
+   Task 6 starts by reading it; if ALiBi's bias is built for one shared
    position vector it needs the larger change.
 3. **Gather-then-attend cost.** The paged cache will be slower than the
    contiguous one on this machine. That is expected and measured, not a
