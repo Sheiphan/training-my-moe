@@ -90,6 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="task 16: weight-only quantization of a copy of the model (dequantize-then-matmul: smaller, not faster)")
     p.add_argument("--quant-group-size", type=int, default=d.quant_group_size)
     p.add_argument("--kv-quant", choices=["none", "int8"], default=d.kv_quant, help="task 16: int8 paged KV cache")
+    p.add_argument("--moe-gather-threshold", type=int, default=d.moe_gather_threshold,
+                   help="task 17: MoE layers use the gather expert path below this many tokens per forward (0 = off)")
     return p
 
 
@@ -99,7 +101,8 @@ def engine_config(args: argparse.Namespace) -> EngineConfig:
                         block_headroom=args.block_headroom, max_queue=args.max_queue,
                         chunked_prefill=args.chunked_prefill, prefill_chunk_tokens=args.prefill_chunk_tokens,
                         prefix_caching=args.prefix_caching, speculative=args.speculative, num_draft_tokens=args.num_draft_tokens,
-                        weight_quant=args.weight_quant, quant_group_size=args.quant_group_size, kv_quant=args.kv_quant)
+                        weight_quant=args.weight_quant, quant_group_size=args.quant_group_size, kv_quant=args.kv_quant,
+                        moe_gather_threshold=args.moe_gather_threshold)
 
 
 def main(argv: list[str] | None = None) -> None:

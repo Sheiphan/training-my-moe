@@ -470,6 +470,35 @@
     update();
   };
 
+  /* ---------- 062: MoE at inference ---------- */
+  mounts.moebytes = (root) => {
+    const moe = Object.keys(P.models).filter((k) => P.models[k].nRouted > 0);
+    const model = select(moe.map((k) => [k, P.models[k].label]), moe[0]);
+    const T = number(8, { min: 1, max: 4096, step: 1 });
+    const dtype = select([["4", "fp32 (4 B)"], ["2", "bf16 (2 B)"]], "4");
+    const G = select([["2", "2 devices"], ["4", "4 devices"], ["8", "8 devices"]], "4");
+    const out = el("div", { class: "out" }), tbl = el("div"), note = el("p", { class: "note" });
+    const update = () => {
+      const m = P.models[model.value], t = Math.max(1, Math.floor(+T.value)), db = +dtype.value, g = +G.value;
+      const r = L.moeStepBytes(m, t, db);
+      out.textContent = "";
+      out.append(stat(`experts touched per layer (of ${m.nRouted})`, fmt(r.touched, 2)), stat("weight bytes one step reads", fmt(r.moe / 1e6, 1) + " MB"),
+        stat("a dense model with the same active parameters reads", fmt(r.denseEqual / 1e6, 1) + " MB"), stat("so the MoE reads", fmt(r.ratio, 2) + "×", true));
+      const rows = [1, 2, 4, 8, 16, 32, 64, 128].map((b) => {
+        const x = L.moeStepBytes(m, b, db);
+        return [String(b), fmt(x.touched, 2), fmt(x.moe / 1e6, 1), fmt(x.ratio, 2) + "×"];
+      });
+      tbl.textContent = "";
+      tbl.append(table(["tokens in the step", "experts touched per layer", "MB read", "× a dense model of equal active size"], rows));
+      const s = m.nRouted % g === 0 ? L.tokenStraggler(m.nRouted, m.topK, g) : null;
+      note.textContent = `Uniform routing, an estimate (math doc 062 Parts 1–2); the measured curve on our checkpoint is within 4% of it. ` +
+        (s === null ? `${g} devices do not divide ${m.nRouted} experts.` : `Expert-parallel, ONE token per step over ${g} devices (experts placed contiguously, weight-bandwidth-bound): the busiest device reads ${fmt(s, 2)}× what an even spread would. ESTIMATED: arithmetic, not a multi-device run.`);
+    };
+    root.append(el("div", { class: "controls" }, label("Model", model), label("Tokens in the decode step (batch)", T), label("Weights", dtype), label("Expert-parallel group", G)), out, tbl, note);
+    root.querySelectorAll("input,select").forEach((c) => c.addEventListener("input", update));
+    update();
+  };
+
   /* ---------- mount ---------- */
   document.querySelectorAll("[data-widget]").forEach((root) => {
     const build = mounts[root.dataset.widget];

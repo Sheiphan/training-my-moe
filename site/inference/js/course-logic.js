@@ -318,7 +318,37 @@
     return stored + 4 + 4;
   }
 
+  /* ---------- 062: MoE at inference (qwenmoe/infer/moe_stats.py, ep_model.py; math doc 062 Parts 1, 2 and 4) ---------- */
+
+  /** Weight bytes one decode step of T tokens reads under uniform routing, against a dense model of equal active parameters
+   *  (every token's top-k experts, always). A dense model m (nRouted = 0) reads the same at every T. */
+  function moeStepBytes(m, T, dtypeBytes) {
+    const touched = m.nRouted ? expectedExperts(m.nRouted, m.topK, T) : null;
+    const moe = weightBytesRead(m, dtypeBytes, touched);
+    const denseEqual = weightBytesRead(m, dtypeBytes, m.nRouted ? m.topK : null);
+    return { touched, moe, denseEqual, ratio: moe / denseEqual };
+  }
+  /** Expected slowdown of the expert part of ONE token's decode step when N experts sit contiguously on G devices and the step is weight-bandwidth-bound:
+   *  the busiest device reads max_d(count_d) experts while an even spread would read k/G each. Averaged over every k-subset of experts (uniform routing). */
+  function tokenStraggler(N, k, G) {
+    const per = N / G;
+    let total = 0, n = 0;
+    const walk = (start, chosen) => {
+      if (chosen.length === k) {
+        const counts = new Array(G).fill(0);
+        chosen.forEach((e) => counts[Math.floor(e / per)]++);
+        total += Math.max(...counts) / (k / G);
+        n++;
+        return;
+      }
+      for (let e = start; e < N; e++) walk(e + 1, chosen.concat([e]));
+    };
+    walk(0, []);
+    return total / n;
+  }
+
   return {
+    moeStepBytes, tokenStraggler,
     quantizeGroup, bytesPerWeight, dequantizeThenMatmulBytes, roundHalfEven,
     drawFromCdf, expectedTokensPerForward, breakEvenAlpha, speculationCost,
     kvBytesPerToken, flopsPerToken, weightBytesRead, decodeStep, maxConcurrent,

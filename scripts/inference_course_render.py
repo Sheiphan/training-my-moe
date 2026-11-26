@@ -6,6 +6,9 @@ from pathlib import Path
 
 from inference_course_lessons import LESSONS, PHASES, UPCOMING
 
+# Lessons are numbered by the task of the spec they teach (task 15, a checkpoint, has none), so "step n of N" counts tasks, not lessons.
+TASKS_TOTAL = max([l["n"] for l in LESSONS] + [u[0] for u in UPCOMING])
+
 REPO = "../../"
 JOURNAL = REPO + "journey_of_a_model/inference-engineering/"
 MATH = REPO + "docs/math/inference-engineering/"
@@ -114,7 +117,7 @@ def lesson_page(i: int) -> str:
         scripts += '<script src="js/streaming-ui.js"></script>'
     return (HEAD.format(title=f"QwenMoE — Step {l['n']}: {l['title']}") + topbar(l["n"]) + f"""<main class="wrap">
 <header class="lesson-head">
-<p class="eyebrow"><a href="index.html">Inference course</a> &middot; Step {l['n']} of {len(LESSONS)} &middot; {escape(PHASES[l['phase']][0])}</p>
+<p class="eyebrow"><a href="index.html">Inference course</a> &middot; Step {l['n']} of {TASKS_TOTAL} &middot; {escape(PHASES[l['phase']][0])}</p>
 <h1>{escape(l['title'])}</h1>
 <p class="lede">{l['question']}</p>
 <div class="chips"><span class="chip">task <b>{escape(l['task'])}</b></span><span class="chip">journal <b>{l['entry']}</b></span><span class="chip">{l['date']}</span><span class="chip"><b>{l['tests']}</b> tests pass after this step</span></div>

@@ -21,6 +21,7 @@ prompt alone, whatever the arrival order, batch composition or preemptions (test
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 from dataclasses import dataclass
@@ -61,15 +62,33 @@ class PagedRunner:
     `capture_hidden` (task 14, off by default): keep the trunk's hidden states of the last forward in `last_hidden`,
     `(rows, width, d_model)` with the same left padding as the tokens, for an MTP drafter.
 
-    `kv_quant` (task 16, `"none"` by default): `"int8"` stores the paged KV cache as int8 codes plus fp16 scales."""
+    `kv_quant` (task 16, `"none"` by default): `"int8"` stores the paged KV cache as int8 codes plus fp16 scales.
 
-    def __init__(self, model: QwenMoEModel, pool: BlockPool, capture_hidden: bool = False, kv_quant: str = "none"):
+    `moe_gather_threshold` (task 17, 0 = off): during every forward each MoE layer uses `dispatch_gather` when it sees fewer tokens than
+    this. It is set on the layers for the duration of the forward and restored, so a model shared with another runner is not changed."""
+
+    def __init__(self, model: QwenMoEModel, pool: BlockPool, capture_hidden: bool = False, kv_quant: str = "none",
+                 moe_gather_threshold: int = 0):
         self.model, self.pool = model.eval(), pool
+        self.moe_gather_threshold = moe_gather_threshold
+        self._moe_layers = [m for m in model.modules() if hasattr(m, "gather_threshold")] if moe_gather_threshold else []
         self.device = next(model.parameters()).device
         self.caches = build_paged_kv_cache(model, pool, 1, kv_quant)    # storage is allocated once; the rows change every call
         self.batch = self.caches[0].batch
         self.capture_hidden = capture_hidden
         self.last_hidden: torch.Tensor | None = None
+
+    @contextlib.contextmanager
+    def _gather(self):
+        """Set the gather threshold on every MoE layer for one forward and put the old values back, whatever happens (a no-op when off)."""
+        previous = [m.gather_threshold for m in self._moe_layers]
+        for m in self._moe_layers:
+            m.gather_threshold = self.moe_gather_threshold
+        try:
+            yield
+        finally:
+            for m, old in zip(self._moe_layers, previous):
+                m.gather_threshold = old
 
     def _run(self, requests: list[Request], rows: list[list[int]], starts: list[int]) -> torch.Tensor:
         """One forward over `rows[b]`, the tokens at positions `starts[b] ...` of request `b` (whose blocks the scheduler has
@@ -80,8 +99,9 @@ class PagedRunner:
         positions, query_ok, mask = chunk_inputs(starts, counts, self.device)
         self.batch.rebind([r.block_table for r in requests])
         self.batch.begin_step(W, counts, extend=False)
-        logits, extras = self.model(ids, kv_caches=self.caches, positions=positions, attn_mask=mask,
-                                    token_mask=query_ok if min(counts) < W else None, return_hidden=self.capture_hidden)
+        with self._gather():
+            logits, extras = self.model(ids, kv_caches=self.caches, positions=positions, attn_mask=mask,
+                                        token_mask=query_ok if min(counts) < W else None, return_hidden=self.capture_hidden)
         if self.capture_hidden:
             self.last_hidden = extras["trunk_hidden"]
         return logits
@@ -113,8 +133,9 @@ class PagedRunner:
         valid = torch.tensor([[False] * (T - n) + [True] * n for n in lengths], device=self.device)
         self.batch.rebind([r.block_table for r in requests])
         self.batch.begin_step(1, extend=False)
-        logits, extras = self.model(ids, kv_caches=self.caches, positions=positions, attn_mask=build_padding_mask(valid, 1),
-                                    return_hidden=self.capture_hidden)
+        with self._gather():
+            logits, extras = self.model(ids, kv_caches=self.caches, positions=positions, attn_mask=build_padding_mask(valid, 1),
+                                        return_hidden=self.capture_hidden)
         if self.capture_hidden:
             self.last_hidden = extras["trunk_hidden"]
         return logits[:, -1, :]
@@ -172,7 +193,8 @@ class Engine:
         if config.speculative != "off" and drafter is None:
             drafter = NgramDrafter() if config.speculative == "ngram" else MTPDrafter(model, config.num_blocks, config.block_size)
         capture = config.speculative != "off" and drafter.needs_hidden
-        eng = cls(PagedRunner(model, pool, capture_hidden=capture, kv_quant=config.kv_quant), pool, config, model.config.max_seq_len,
+        eng = cls(PagedRunner(model, pool, capture_hidden=capture, kv_quant=config.kv_quant,
+                                       moe_gather_threshold=config.moe_gather_threshold), pool, config, model.config.max_seq_len,
                   clock, stats_sink, tokenizer, drafter)
         eng.quant_report = quant_report                             # None unless config.weight_quant converted the model
         return eng

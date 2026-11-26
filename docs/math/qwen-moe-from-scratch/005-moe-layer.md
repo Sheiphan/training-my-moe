@@ -1391,7 +1391,7 @@ running example, rerun it.*
 |---|---|---|---|
 | Router: softmax, top-k | [005 · Step 2 — Router logits](005-moe-layer.md#step-2--router-logits) | [journal 005](../../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:72`](../../../qwenmoe/model/moe.py#L72) |
 | Routed SwiGLU experts | [005 · 6c. What one SwiGLU expert computes — deriving th...](005-moe-layer.md#6c-what-one-swiglu-expert-computes--deriving-the-formula) | [journal 005](../../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:18`](../../../qwenmoe/model/moe.py#L18) |
-| Shared expert (every token) | [005 · Step 7 — The shared expert, on every token](005-moe-layer.md#step-7--the-shared-expert-on-every-token) | [journal 005](../../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:442`](../../../qwenmoe/model/moe.py#L442) |
+| Shared expert (every token) | [005 · Step 7 — The shared expert, on every token](005-moe-layer.md#step-7--the-shared-expert-on-every-token) | [journal 005](../../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:499`](../../../qwenmoe/model/moe.py#L499) |
 | Load-balancing aux loss | [005 · Step 9 — The load-balancing auxiliary loss](005-moe-layer.md#step-9--the-load-balancing-auxiliary-loss) | [journal 005](../../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:146`](../../../qwenmoe/model/moe.py#L146) |
 
 **Verified by:** [`verify_005_moe_layer.py`](verify_005_moe_layer.py) (`uv run python docs/math/qwen-moe-from-scratch/verify_005_moe_layer.py`); latest results in [verify-status.md](../verify-status.md).
@@ -1400,7 +1400,7 @@ running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-061). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-062). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

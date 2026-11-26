@@ -92,6 +92,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "STREAM": ("Streaming: per-request seeds, stop strings, incremental detokenization", 58, "infer", None),
     "SPEC": ("Speculative decoding: draft, verify in one forward, roll back", 59, "infer", None),
     "QUANT": ("Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul", 61, "infer", None),
+    "MOEINF": ("MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path", 62, "infer", None),
 }
 
 GROUPS = [
@@ -158,6 +159,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("MTP", "SPEC", "the head as a drafter", DOT, None), ("STREAM", "SPEC", "one draw per committed token", DOT, None),
     ("ENGINE", "QUANT", "converts a copy of the model", DOT, None), ("PAGED", "QUANT", "int8 rows in blocks", DOT, None),
     ("BUDGET", "QUANT", "bytes per weight, bytes per token", DOT, None),
+    ("ROUTER", "MOEINF", "real routing counts", DOT, None), ("EXPERTS", "MOEINF", "which experts a step reads", DOT, None),
+    ("ENGINE", "MOEINF", "gather threshold per forward", DOT, None), ("BUDGET", "MOEINF", "uniform-routing floor, measured", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -303,6 +306,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     61: ("Quantization", "the symmetric per-group scheme on four weights, the half-step error bound and that it is tight, two int4 values in one byte, bytes per weight and the exact byte count of a converted model, the rms error of a quantized matmul, why decode can benefit and prefill cannot, what dequantize-then-matmul moves instead, and why the router stays in full precision",
          "qwenmoe/infer/quant.py, qwenmoe/infer/paged_cache.py, qwenmoe/infer/engine.py",
          "**Reuses 047's roofline, 054's paged cache and 055's engine**; Part A is `SCALE_300M` (step 1,231, barely trained), Part B is Qwen3-1.7B (052; fully trained, 152k vocabulary)."),
+    62: ("MoE at inference", "the distinct experts a batch touches (enumerated, then the closed form), the bytes a step reads against a dense model of equal active size, the imbalance factor and why a perfect router is uneven at a small batch, expert-parallel volume and the straggler worked by hand (and for every one-token case), and what the gather path copies",
+         "qwenmoe/infer/moe_stats.py, qwenmoe/infer/ep_model.py, qwenmoe/model/moe.py",
+         "**Reuses 047's roofline, 005's MoE layer and 051's token mask**; Part A is `SCALE_300M` (the only MoE model here, step 1,231, an under-trained router), Part B is Qwen3-1.7B (052; dense: the comparator)."),
 }
 
 
@@ -370,6 +376,7 @@ REFS: dict[str, tuple[str, str]] = {
     "STREAM": ("qwenmoe/infer/streaming.py", r"^class TokenStream"),
     "SPEC": ("qwenmoe/infer/speculative.py", r"^class NgramDrafter"),
     "QUANT": ("qwenmoe/infer/quant.py", r"^class QuantLinear"),
+    "MOEINF": ("qwenmoe/infer/moe_stats.py", r"^class RoutingRecorder"),
 }
 ROOT = HERE.parent.parent
 
@@ -487,6 +494,7 @@ STEPS: dict[str, str] = {
     "STREAM": r"^## Part 3 — A token can end inside a character",
     "SPEC": r"^## Part 1 — One verify forward",
     "QUANT": r"^## Part 1 — Four weights, by hand",
+    "MOEINF": r"^## Part 1 — How many experts does a batch touch",
 }
 
 
@@ -542,7 +550,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-061): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-062): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving", "#fecdd3", "#be123c"),
 ]
 
 

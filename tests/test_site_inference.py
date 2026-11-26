@@ -488,3 +488,40 @@ def test_round_half_even_matches_torch_round():
     xs = [-3.5, -2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.4999, 4.5001, -0.0, 7.0]
     got = node([{"fn": "roundHalfEven", "args": [x]} for x in xs])
     assert got == torch.round(torch.tensor(xs)).tolist()
+
+
+# ---- 062: MoE at inference ---------------------------------------------------------------------------------------------
+
+def test_moe_step_bytes_matches_moe_stats(configs):
+    from qwenmoe.infer import moe_stats
+
+    name, cfg = "ours", configs["ours"]
+    for dtb in (4, 2):
+        for T in (1, 2, 3, 8, 33, 128):
+            got = node([{"fn": "moeStepBytes", "args": [{"$model": name}, T, dtb]}])[0]
+            want = moe_stats.bytes_vs_dense(moe_stats.expected_touched_uniform(cfg.n_routed_experts, cfg.top_k, T), cfg, dtb)
+            assert close(got["touched"], moe_stats.expected_touched_uniform(cfg.n_routed_experts, cfg.top_k, T), 1e-12)
+            assert close(got["moe"], want["moe_bytes"], 1e-9) and close(got["denseEqual"], want["dense_equal_active_bytes"], 1e-9)
+            assert close(got["ratio"], want["ratio"], 1e-9)
+
+
+def test_moe_step_bytes_of_a_dense_model_does_not_move_with_the_batch():
+    a, b = node([{"fn": "moeStepBytes", "args": [{"$model": "qwen3"}, T, 4]} for T in (1, 64)])
+    assert a["touched"] is None and a["moe"] == b["moe"] == a["denseEqual"] and a["ratio"] == 1.0
+
+
+@pytest.mark.parametrize("N,k,G", [(8, 2, 2), (8, 2, 4), (8, 2, 8), (8, 1, 4), (8, 4, 2), (4, 2, 2), (6, 3, 3)])
+def test_token_straggler_matches_ep_model(N, k, G):
+    import itertools
+
+    from qwenmoe.infer import ep_model
+
+    kw = dict(n_devices=G, top_k=k, d_model=64, dtype_bytes=4, link_bandwidth=1e9, flops_per_pair=1.0, bytes_per_expert=1e6, mem_bandwidth=1e9, peak_flops=1e18)
+    slow = []
+    for sub in itertools.combinations(range(N), k):
+        loads = [0] * N
+        for e in sub:
+            loads[e] += 1
+        slow.append(ep_model.estimate_layer(loads, **kw).straggler_slowdown)
+    want = sum(slow) / len(slow)
+    assert close(node([{"fn": "tokenStraggler", "args": [N, k, G]}])[0], want, 1e-9)

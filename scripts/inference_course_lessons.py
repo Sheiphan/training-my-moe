@@ -14,10 +14,10 @@ PHASES = {
     2: ("Phase 2 · Build the engine", "batching, a paged cache, a scheduler, chunking and sharing"),
     3: ("Phase 3 · Serve requests", "each request with its own sampling, streamed as text"),
     4: ("Phase 4 · Change how decoding works", "spend fewer weight reads per token: draft and verify, then smaller weights"),
+    5: ("Phase 5 · A mixture of experts at inference", "what routing changes about the bytes a step reads, the balance of the load and the cost of spreading experts over devices"),
 }
 
 UPCOMING = [
-    (17, "MoE inference behaviour", "How real routing differs from the uniform assumption, and expert reads at small batch."),
     (18, "Serving surface", "An HTTP server on the standard library around the engine and its streams."),
     (19, "[GPU] The engine on CUDA, and an open engine as the baseline", "Needs a rented GPU. The first numbers that say what a real accelerator does."),
     (20, "Checkpoint", "Suite green; the comparison entry reviewed for any number I cannot trace."),
@@ -617,6 +617,46 @@ L.append(dict(
         ("Why is int4 fine on our model and terrible on Qwen3?", "Ours is barely trained, with flat distributions where swapping near-tied tokens costs little. Qwen3 is sharply trained with outliers in its weights, and the same grid error moves its distributions much more."),
         ("Why does the group size matter?", "The step is the group's largest value ÷ 7, so one outlier coarsens everything in its group. One scale per output channel lets a single outlier coarsen thousands of weights: +72.9% on Qwen3."),
         ("Why is bf16 faster when int8 is not?", "bf16 needs no extra work: the device has half-precision matmul kernels and every weight is simply 2 bytes. int8 weights need a dequantize first.")],
+))
+
+# --------------------------------------------------------------------------------------------------------- 17 (062)
+L.append(dict(
+    n=17, slug="moe-inference", task="17", entry="062", journal="062-moe-inference.md",
+    math="062-moe-inference.md", verify="verify_062_moe_inference.py",
+    title="A mixture of experts at inference", date="2026-11-26", phase=5, tests=1466,
+    question="\"A mixture of experts is cheap at inference\" is true of the arithmetic each token does. Is it true of the bytes a decode step reads, of how evenly the experts are used, and of what spreading them over devices costs?",
+    headline="Only at batch 1. A step reads every expert any token chose: ×1.00 a dense model of equal active size at one token, ×2.39 at eight, ×2.70 (the whole model) from 32. And the busiest expert sets the pace.",
+    **{"try": "pick a batch size and see how many experts a step touches and what that costs in bytes"},
+    code=[("qwenmoe/infer/moe_stats.py", "RoutingRecorder, expected_touched_uniform, imbalance_factor, simulate_uniform_routing"), ("qwenmoe/infer/ep_model.py", "estimate_layer: all-to-all volume and the straggler (every output estimated)"), ("qwenmoe/model/moe.py", "dispatch_gather"), ("scripts/bench_moe.py", "the measurements")],
+    body="\n".join([
+        sec("The idea: FLOPs are cheap, bytes are not",
+            p("A token runs through only <i>k</i> of the <i>N</i> experts, so the <b>arithmetic</b> per token is small whatever <i>N</i> is. But a decode step is limited by the <b>bytes of weights it reads</b>, and it must have the weights of every expert <i>any</i> token in the batch chose. "
+              "By linearity of expectation, if each token picks its <i>k</i> experts uniformly, the layer touches <b><i>N</i> (1 − (1 − <i>k</i>/<i>N</i>)<sup><i>T</i></sup>)</b> experts for <i>T</i> tokens: 2 for one token on our 8-expert layers, 7.2 for eight, 8 from 32 on."),
+            terms([("active parameters", "the weights one token passes through: its top-k experts plus everything shared"),
+                   ("imbalance factor", "the busiest expert's load divided by the mean load over all experts: 1.0 is even; with few tokens even a perfectly uniform router is far above 1"),
+                   ("expert parallelism", "experts spread over several devices; each token's activations travel to the devices that hold its experts and back (an all-to-all)"),
+                   ("straggler", "the device that finishes last: the layer waits for it, so its time is the maximum over devices, not the mean")])),
+        sec("Try it: the bytes of a decode step", widget("moebytes", "Experts touched and bytes read, against a dense model of equal active size")),
+        sec("What was measured",
+            p(tag("measured") + " <b>The experts a step touches follow the uniform curve to within 4%</b> (a little fewer: experts are not equally popular, and a sequence's tokens route alike): 6.93 of 8 at batch 8 against 7.20 predicted. "
+              "<b>So the bytes do too</b>: a step reads 500 MB at one token (exactly what a dense model with the same 125M active parameters reads), 1,198 MB at 8 (<b>×2.39</b>), 1,350 MB (<b>×2.70</b>, the whole model) from batch 32."),
+            p(tag("measured") + " <b>Our router is skewed, and that is real.</b> Over 8,192 held-out tokens per layer the imbalance factor is <b>1.337</b> (layer 2: 1.667; the busiest expert takes 20.8% of the load, the least-used 7.7%, against 12.5% if even); a router with no skew would give 1.028. "
+              "At small batches the measured factor sits above what a uniform router gives <i>by chance</i> at every size, and the gap grows with the batch (+0.06 at 2, +0.31 at 64). The checkpoint is step 1,231 of a planned 610,351, so a converged model's router would very likely be flatter: not measured."),
+            p(tag("estimated") + " <b>Expert parallelism (arithmetic on those measured loads; the link numbers are assumed).</b> The slowdown of the expert part of a decode step from the busiest device setting the pace: for one token it is (<i>G</i>/2)(1 + <i>P</i><sub>same</sub>) = ×1.43, ×2.29, ×4.00 on 2, 4, 8 devices for a uniform router (measured loads: ×1.48, ×2.31, ×4.00); it falls to ×1.0 by batch 32. "
+              "Over the long-run loads it is ×1.06, ×1.20, ×1.34. The all-to-all is almost all <i>latency</i> at decode (a 5 KB payload takes 0.1 µs at 50 GB/s): 20.06 µs at 50 GB/s and 20.01 µs at 400, which is the 2 × 10 µs I assumed, so its share of a layer is not a finding."),
+            p(tag("measured") + " <b>The gather path helps for exactly one token.</b> <code>dispatch_gather</code> makes each (token, expert) pair a row of a batched matmul, with no sort and no padded grid. At one token per step it is <b>×1.25 faster</b> (32.3 → 25.9 ms; the layer measurement predicts 6.3 ms saved, 6.4 measured), level at 2 (×0.97), and slower from 3 (×0.63, ×0.56 at 4, ×0.24 at 16) because pairs that share an expert copy its weights. "
+              "Greedy tokens are identical in every run."),
+            measured_note("journal 062 and math doc 062; one laptop; counts and loads do not depend on timing, every time does (±20%, up to 90% on one bad baseline, which is why the small-batch gather runs were repeated).")),
+        sec("What went wrong",
+            wrong(["<b>My first wiring of the gather threshold missed the decode path</b>: <code>PagedRunner.decode</code> has its own forward call. The test that asserts the gather path <i>actually ran</i> failed; equality alone would have passed.",
+                   "<b>The first small-batch gather timing was noise</b> (the same baseline read 29 and 55 tok/s in one run), so it was repeated with five runs.",
+                   "<b>I wrote an all-to-all result as a finding that was my own assumption</b>: the link-bandwidth sweep showed no change, because the time is the 10 µs latency I put in. It is labelled as an assumption now.",
+                   "<b>Two assertions in my first verify draft were wrong or vacuous</b>: an outcome count I wrote as 12 and 24 (it is 30 and 6) and one ending in <code>or True</code>."])),
+    ]),
+    qa=[("Why is an MoE not cheaper in bytes at larger batches?", "Each extra token can pick an expert nobody else picked, so the step reads more of the model. At 32 tokens it reads all eight experts of every layer. FLOPs per token do not change; bytes per step do."),
+        ("Is the imbalance mostly the router's fault?", "At small batches mostly not: with 16 pairs over 8 experts even a perfect router cannot be even (about 2.0). The router's own skew is the part above that, and the long-run figure (1.337 against 1.028) is the cleaner measure."),
+        ("Why does the link bandwidth not matter here?", "At decode the payload per device is kilobytes, so the all-to-all is its latency. Bandwidth would matter only past about 700 tokens per step at 50 GB/s, and the latency I used is an assumption."),
+        ("Why is the gather path not the default?", "It wins only when no two pairs share an expert, which is the single-token case. Beyond that it copies weights, and the grid path's cost barely grows with tokens.")],
 ))
 
 LESSONS = L

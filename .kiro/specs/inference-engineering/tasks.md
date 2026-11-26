@@ -283,7 +283,7 @@
     benefits and prefill does not, why the router stays in full precision.
   - Syllabus week 4. _Requirements: 8_
 
-- [ ] 17. MoE inference behavior
+- [x] 17. MoE inference behavior
   - `qwenmoe/infer/moe_stats.py`: distinct experts touched per step by batch
     size, expert weight bytes read, per-expert load and the imbalance factor,
     computed from real routing. `qwenmoe/infer/ep_model.py`: the analytic

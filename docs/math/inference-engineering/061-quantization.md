@@ -276,7 +276,7 @@ None of these methods is implemented here: this repo has plain round-to-nearest,
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [059 Speculative decoding](059-speculative-decoding.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [059 Speculative decoding](059-speculative-decoding.md) · next: [062 MoE at inference](062-moe-inference.md) →
 
 **This doc adds to the architecture:** the symmetric per-group scheme on four weights, the half-step error bound and that it is tight, two int4 values in one byte, bytes per weight and the exact byte count of a converted model, the rms error of a quantized matmul, why decode can benefit and prefill cannot, what dequantize-then-matmul moves instead, and why the router stays in full precision. (Code: `qwenmoe/infer/quant.py, qwenmoe/infer/paged_cache.py, qwenmoe/infer/engine.py`.)
 
@@ -292,7 +292,7 @@ None of these methods is implemented here: this repo has plain round-to-nearest,
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-061). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-062). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

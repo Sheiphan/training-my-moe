@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-061). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-062). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -70,6 +70,7 @@ flowchart TB
     PREFIX["Prefix cache: chained block keys, verified hits, LRU"]
     SPEC["Speculative decoding: draft, verify in one forward, roll back"]
     QUANT["Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul"]
+    MOEINF["MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -173,6 +174,10 @@ flowchart TB
   ENGINE -.->|converts a copy of the model| QUANT
   PAGED -.->|int8 rows in blocks| QUANT
   BUDGET -.->|bytes per weight, bytes per token| QUANT
+  ROUTER -.->|real routing counts| MOEINF
+  EXPERTS -.->|which experts a step reads| MOEINF
+  ENGINE -.->|gather threshold per forward| MOEINF
+  BUDGET -.->|uniform-routing floor, measured| MOEINF
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -184,7 +189,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
   class SAMPLER,ROOF hardware
-  class STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT inference
+  class STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -213,7 +218,7 @@ flowchart TB
 | moe_norm (RMSNorm) | [006 · Step 7 — Block 0: moe_norm(x) (RMSNorm again, bef...](qwen-moe-from-scratch/006-full-model-assembly.md#step-7--block-0-moe_normx-rmsnorm-again-before-the-moe) | [journal 006](../../journey_of_a_model/qwen-moe-from-scratch/006-full-model-assembly.md) | [`qwenmoe/model/block.py:28`](../../qwenmoe/model/block.py#L28) |
 | Router: softmax, top-k | [005 · Step 2 — Router logits](qwen-moe-from-scratch/005-moe-layer.md#step-2--router-logits) | [journal 005](../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:72`](../../qwenmoe/model/moe.py#L72) |
 | Routed SwiGLU experts | [005 · 6c. What one SwiGLU expert computes — deriving th...](qwen-moe-from-scratch/005-moe-layer.md#6c-what-one-swiglu-expert-computes--deriving-the-formula) | [journal 005](../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:18`](../../qwenmoe/model/moe.py#L18) |
-| Shared expert (every token) | [005 · Step 7 — The shared expert, on every token](qwen-moe-from-scratch/005-moe-layer.md#step-7--the-shared-expert-on-every-token) | [journal 005](../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:442`](../../qwenmoe/model/moe.py#L442) |
+| Shared expert (every token) | [005 · Step 7 — The shared expert, on every token](qwen-moe-from-scratch/005-moe-layer.md#step-7--the-shared-expert-on-every-token) | [journal 005](../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:499`](../../qwenmoe/model/moe.py#L499) |
 | Load-balancing aux loss | [005 · Step 9 — The load-balancing auxiliary loss](qwen-moe-from-scratch/005-moe-layer.md#step-9--the-load-balancing-auxiliary-loss) | [journal 005](../../journey_of_a_model/qwen-moe-from-scratch/005-moe-layer.md) | [`qwenmoe/model/moe.py:146`](../../qwenmoe/model/moe.py#L146) |
 | Sigmoid scoring + router z-loss | [025 · Part 2 — score_and_select's sigmoid branch, deriv...](moe-modernization/025-moe-routing-sigmoid-and-router-z-loss.md#part-2--score_and_selects-sigmoid-branch-derived-and-computed) | [journal 025](../../journey_of_a_model/moe-modernization/025-moe-routing-sigmoid-and-router-z-loss.md) | [`qwenmoe/model/moe.py:113`](../../qwenmoe/model/moe.py#L113) |
 | Per-sequence balance loss | [026 · Part 2 — The forward pass, one operation at a time](moe-modernization/026-per-sequence-balance-loss.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 026](../../journey_of_a_model/moe-modernization/026-per-sequence-balance-loss.md) | [`qwenmoe/model/moe.py:241`](../../qwenmoe/model/moe.py#L241) |
@@ -244,15 +249,16 @@ flowchart TB
 | Benchmark harness: percentiles, open vs closed loop | [048 · Part 2 — Percentiles (HAND)](inference-engineering/048-percentiles-queues-and-the-baseline.md#part-2--percentiles-hand) | [journal 048](../../journey_of_a_model/inference-engineering/048-the-benchmark-harness-and-the-baseline.md) | [`qwenmoe/infer/bench.py:197`](../../qwenmoe/infer/bench.py#L197) |
 | Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](inference-engineering/049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:90`](../../scripts/profile_decode.py#L90) |
 | Per-row positions + padding mask | [050 · Part 3 — The mask of one padded row (HAND)](inference-engineering/050-ragged-batches-positions-and-masks.md#part-3--the-mask-of-one-padded-row-hand) | [journal 050](../../journey_of_a_model/inference-engineering/050-per-row-positions-and-padding-masks.md) | [`qwenmoe/model/attention.py:86`](../../qwenmoe/model/attention.py#L86) |
-| MoE token_mask: pads never reach the router | [051 · Part 3 — The fix (COMPUTED)](inference-engineering/051-moe-ignores-padding.md#part-3--the-fix-computed) | [journal 051](../../journey_of_a_model/inference-engineering/051-moe-routing-ignores-padding.md) | [`qwenmoe/model/moe.py:469`](../../qwenmoe/model/moe.py#L469) |
+| MoE token_mask: pads never reach the router | [051 · Part 3 — The fix (COMPUTED)](inference-engineering/051-moe-ignores-padding.md#part-3--the-fix-computed) | [journal 051](../../journey_of_a_model/inference-engineering/051-moe-routing-ignores-padding.md) | [`qwenmoe/model/moe.py:526`](../../qwenmoe/model/moe.py#L526) |
 | Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](inference-engineering/052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../journey_of_a_model/inference-engineering/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:196`](../../qwenmoe/infer/hf_import.py#L196) |
 | Batched generation: slots, padding waste, roofline check | [053 · Part 1 — Slots: what a left-padded batch computes...](inference-engineering/053-batched-generation.md#part-1--slots-what-a-left-padded-batch-computes-hand-then-the-real-code) | [journal 053](../../journey_of_a_model/inference-engineering/053-batched-generation.md) | [`qwenmoe/infer/batch.py:60`](../../qwenmoe/infer/batch.py#L60) |
 | Paged KV cache: blocks, block tables, gather | [054 · Part 1 — Internal fragmentation: at most b-1 slot...](inference-engineering/054-paged-kv-cache.md#part-1--internal-fragmentation-at-most-b-1-slots-per-sequence-hand) | [journal 054](../../journey_of_a_model/inference-engineering/054-paged-kv-cache.md) | [`qwenmoe/infer/paged_cache.py:39`](../../qwenmoe/infer/paged_cache.py#L39) |
-| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](inference-engineering/055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:136`](../../qwenmoe/infer/engine.py#L136) |
+| Continuous-batching engine: scheduler, preemption | [055 · Part 2 — Admission and preemption (HAND, then the...](inference-engineering/055-continuous-batching.md#part-2--admission-and-preemption-hand-then-the-real-scheduler) | [journal 055](../../journey_of_a_model/inference-engineering/055-continuous-batching-engine.md) | [`qwenmoe/infer/engine.py:157`](../../qwenmoe/infer/engine.py#L157) |
 | Chunked prefill: long prompts beside decode rows | [056 · Part 1 — A long prompt in chunks, beside decoding...](inference-engineering/056-chunked-prefill.md#part-1--a-long-prompt-in-chunks-beside-decoding-requests-hand) | [journal 056](../../journey_of_a_model/inference-engineering/056-chunked-prefill.md) | [`qwenmoe/infer/scheduler.py:201`](../../qwenmoe/infer/scheduler.py#L201) |
 | Prefix cache: chained block keys, verified hits, LRU | [057 · Part 1 — A block's key includes its parent (HAND)](inference-engineering/057-prefix-caching.md#part-1--a-blocks-key-includes-its-parent-hand) | [journal 057](../../journey_of_a_model/inference-engineering/057-prefix-caching.md) | [`qwenmoe/infer/prefix_cache.py:49`](../../qwenmoe/infer/prefix_cache.py#L49) |
 | Speculative decoding: draft, verify in one forward, roll back | [059 · Part 1 — One verify forward, committed by hand (H...](inference-engineering/059-speculative-decoding.md#part-1--one-verify-forward-committed-by-hand-hand) | [journal 059](../../journey_of_a_model/inference-engineering/059-speculative-decoding.md) | [`qwenmoe/infer/speculative.py:43`](../../qwenmoe/infer/speculative.py#L43) |
 | Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul | [061 · Part 1 — Four weights, by hand (HAND, then COMPUTED)](inference-engineering/061-quantization.md#part-1--four-weights-by-hand-hand-then-computed) | [journal 061](../../journey_of_a_model/inference-engineering/061-quantization.md) | [`qwenmoe/infer/quant.py:121`](../../qwenmoe/infer/quant.py#L121) |
+| MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path | [062 · Part 1 — How many experts does a batch touch? (HA...](inference-engineering/062-moe-inference.md#part-1--how-many-experts-does-a-batch-touch-hand-then-computed) | [journal 062](../../journey_of_a_model/inference-engineering/062-moe-inference.md) | [`qwenmoe/infer/moe_stats.py:38`](../../qwenmoe/infer/moe_stats.py#L38) |
 
 ## Timeline
 

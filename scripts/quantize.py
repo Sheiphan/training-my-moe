@@ -205,11 +205,11 @@ def evaluate(model, windows, kv_quant: str, batch: int, device) -> dict:
     return {"loss_sum": total, "count": count, "ppl": math.exp(total / count), "top1": torch.cat(tops)}
 
 
-def engine_for(model, kv_quant: str, B: int, args, max_seq_len: int) -> Engine:
+def engine_for(model, kv_quant: str, B: int, args, max_seq_len: int, **config_kw) -> Engine:
     block = 16
     blocks = max(B * (-(-(args.prompt_len + args.new_tokens + 2) // block) + 1) + 8, -(-max_seq_len // block) + 1)
     cfg = EngineConfig(block_size=block, num_blocks=blocks, max_num_seqs=B, max_num_batched_tokens=max(2048, max_seq_len),
-                       prefill_chunk_tokens=256, kv_quant=kv_quant)
+                       prefill_chunk_tokens=256, kv_quant=kv_quant, **config_kw)
     return Engine.from_model(model, cfg, MonotonicClock())
 
 
