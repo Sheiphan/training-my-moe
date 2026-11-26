@@ -259,7 +259,7 @@
     the gain.
   - Syllabus week 8. _Requirements: 7_
 
-- [ ] 15. Checkpoint - full suite and `run_all_verify.py` green; the engine
+- [x] 15. Checkpoint - full suite and `run_all_verify.py` green; the engine
   reproduces `generate()` under greedy decoding in every configuration
   (cache paged/contiguous, chunked on/off, prefix cache on/off, speculation
   off/ngram/mtp) in one matrix test; update `CLAUDE.md` with the
