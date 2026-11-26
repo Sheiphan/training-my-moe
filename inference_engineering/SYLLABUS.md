@@ -27,9 +27,9 @@ The repo's `cuda-h100` branch is the natural place for GPU work. Run `scripts/ch
 
 ---
 
-## Where this repo has got to (updated 2026-11-26)
+## Where this repo has got to (updated 2026-11-27)
 
-The labs below are being done in `qwenmoe/infer/`, one numbered journal entry per step (`journey_of_a_model/inference-engineering/046-` to `058-`), each with a math doc and a runnable `verify_*.py` in `docs/math/`.
+The labs below are being done in `qwenmoe/infer/`, one numbered journal entry per step (`journey_of_a_model/inference-engineering/046-` to `062-`; 060 is the task-15 checkpoint and has no math doc), each with a math doc and a runnable `verify_*.py` in `docs/math/`.
 Every week's lab is done twice: on our own 300M MoE and on a small pretrained model (Qwen3-1.7B). The spec is `.kiro/specs/inference-engineering/`.
 
 | Week | Done | Entry | Exit-check question, and where it is answered |
@@ -44,7 +44,7 @@ Every week's lab is done twice: on our own 300M MoE and on a small pretrained mo
 | 12 (local lab) | MoE inference behaviour: experts touched per step, bytes against a dense model of equal active size, the imbalance factor against a uniform router, the expert-parallel straggler and all-to-all (estimated), a small-batch gather expert path | [062](../journey_of_a_model/inference-engineering/062-moe-inference.md) | *At batch size 1, how many experts' weights are read per layer per token, and what does that do to the 'MoE is cheap at inference' claim?* [Math doc 062, Parts 1-2](../docs/math/inference-engineering/062-moe-inference.md): `top_k` (2 of 8) at one token, exactly what a dense model of equal active size reads; the claim holds for FLOPs and, for bytes, only at batch 1 (x2.39 at eight tokens, x2.70 from 32). |
 | 10 | the benchmark harness (open and closed loop, percentiles, goodput) | [048](../journey_of_a_model/inference-engineering/048-the-benchmark-harness-and-the-baseline.md) | |
 
-**Not started:** week 9 (running real engines), weeks 11 and 13-16 (parallelism, disaggregation, the serving system, capacity planning, the capstone), and the multi-GPU part of week 12 (everything about expert parallelism here is estimated), and the `[GPU]` halves of the
+**Not started:** week 9 (running real engines), weeks 11 and 13-16 (parallelism, disaggregation, the serving system, capacity planning, the capstone), the multi-GPU part of week 12 (everything about expert parallelism here is estimated), and the `[GPU]` halves of the
 labs. Everything measured so far is on one MPS laptop; nothing here says what an H100 does.
 
 ## Phase 0. Foundations (Weeks 1-2): what inference actually costs

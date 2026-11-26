@@ -12,7 +12,7 @@ A Qwen-/DeepSeek-V2-era Mixture-of-Experts decoder-only transformer written from
 
 ```bash
 uv sync
-uv run pytest -q                              # ~1300 tests
+uv run pytest -q                              # ~1450 tests
 uv run pytest tests/test_moe.py -q            # one file
 uv run pytest tests/test_moe.py::test_name -q # one test
 
