@@ -93,6 +93,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "SPEC": ("Speculative decoding: draft, verify in one forward, roll back", 59, "infer", None),
     "QUANT": ("Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul", 61, "infer", None),
     "MOEINF": ("MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path", 62, "infer", None),
+    "SERVE": ("Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain", 63, "infer", None),
 }
 
 GROUPS = [
@@ -161,6 +162,7 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("BUDGET", "QUANT", "bytes per weight, bytes per token", DOT, None),
     ("ROUTER", "MOEINF", "real routing counts", DOT, None), ("EXPERTS", "MOEINF", "which experts a step reads", DOT, None),
     ("ENGINE", "MOEINF", "gather threshold per forward", DOT, None), ("BUDGET", "MOEINF", "uniform-routing floor, measured", DOT, None),
+    ("ENGINE", "SERVE", "one thread owns it; add_request / cancel / step", DOT, None), ("STREAM", "SERVE", "text deltas become SSE events", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -309,6 +311,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     62: ("MoE at inference", "the distinct experts a batch touches (enumerated, then the closed form), the bytes a step reads against a dense model of equal active size, the imbalance factor and why a perfect router is uneven at a small batch, expert-parallel volume and the straggler worked by hand (and for every one-token case), and what the gather path copies",
          "qwenmoe/infer/moe_stats.py, qwenmoe/infer/ep_model.py, qwenmoe/model/moe.py",
          "**Reuses 047's roofline, 005's MoE layer and 051's token mask**; Part A is `SCALE_300M` (the only MoE model here, step 1,231, an under-trained router), Part B is Qwen3-1.7B (052; dense: the comparator)."),
+    63: ("The serving surface", "what a histogram stores and how a quantile is read back from it (eight observations by hand), the worst-case error of a bucket grid, why histograms add across replicas and percentiles do not, the bytes one SSE event costs on the wire, a queued request's wait from counting iterations (predicted, then measured), and Little's law over a closed loop",
+         "qwenmoe/infer/metrics.py, qwenmoe/infer/server.py",
+         "**Reuses 048's percentiles and queue arithmetic and 058's streams**; a tiny model with a sleep in the runner, so the arithmetic has something to predict (the 300M numbers are in the journal)."),
 }
 
 
@@ -377,6 +382,7 @@ REFS: dict[str, tuple[str, str]] = {
     "SPEC": ("qwenmoe/infer/speculative.py", r"^class NgramDrafter"),
     "QUANT": ("qwenmoe/infer/quant.py", r"^class QuantLinear"),
     "MOEINF": ("qwenmoe/infer/moe_stats.py", r"^class RoutingRecorder"),
+    "SERVE": ("qwenmoe/infer/server.py", r"^class InferenceServer"),
 }
 ROOT = HERE.parent.parent
 
@@ -495,6 +501,7 @@ STEPS: dict[str, str] = {
     "SPEC": r"^## Part 1 — One verify forward",
     "QUANT": r"^## Part 1 — Four weights, by hand",
     "MOEINF": r"^## Part 1 — How many experts does a batch touch",
+    "SERVE": r"^## Part 1 — A histogram stores counts per bucket",
 }
 
 
@@ -550,7 +557,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-062): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-063): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving, the HTTP serving surface", "#fecdd3", "#be123c"),
 ]
 
 

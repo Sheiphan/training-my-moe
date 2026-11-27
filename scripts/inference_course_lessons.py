@@ -18,7 +18,6 @@ PHASES = {
 }
 
 UPCOMING = [
-    (18, "Serving surface", "An HTTP server on the standard library around the engine and its streams."),
     (19, "[GPU] The engine on CUDA, and an open engine as the baseline", "Needs a rented GPU. The first numbers that say what a real accelerator does."),
     (20, "Checkpoint", "Suite green; the comparison entry reviewed for any number I cannot trace."),
     (21, "[GPU] Tensor-parallel scaling", "Splitting one model across GPUs."),
@@ -657,6 +656,55 @@ L.append(dict(
         ("Is the imbalance mostly the router's fault?", "At small batches mostly not: with 16 pairs over 8 experts even a perfect router cannot be even (about 2.0). The router's own skew is the part above that, and the long-run figure (1.337 against 1.028) is the cleaner measure."),
         ("Why does the link bandwidth not matter here?", "At decode the payload per device is kilobytes, so the all-to-all is its latency. Bandwidth would matter only past about 700 tokens per step at 50 GB/s, and the latency I used is an assumption."),
         ("Why is the gather path not the default?", "It wins only when no two pairs share an expert, which is the single-token case. Beyond that it copies weights, and the grid path's cost barely grows with tokens.")],
+))
+
+# --------------------------------------------------------------------------------------------------------- 18 (063)
+L.append(dict(
+    n=18, slug="serving-surface", task="18", entry="063", journal="063-the-serving-surface.md",
+    math="063-serving-surface.md", verify="verify_063_serving.py",
+    title="The serving surface", date="2026-11-27", phase=3, tests=1526,
+    question="Put the engine behind HTTP: what has to be true so that a client hanging up frees its memory, a full queue says no quickly, a restart does not cut streams, and a load balancer knows when to send traffic? And what does HTTP cost?",
+    headline="On this laptop HTTP and detokenization are free for one client (29.2-29.6 tok/s in every row) and about a tenth of the throughput at four, of which a third is a batch that is sometimes short one request. The engine is single-threaded by design and every behaviour is a tested contract.",
+    **{"try": "type some latencies and see what a scraper would read back from a fixed bucket grid"},
+    code=[("qwenmoe/infer/server.py", "InferenceServer: the engine thread, the HTTP handlers, drain"), ("qwenmoe/infer/metrics.py", "counters, gauges, histograms, Prometheus text"), ("scripts/serve.py", "run it; SIGTERM drains"), ("scripts/bench_server.py", "HTTP against in-process")],
+    body="\n".join([
+        sec("The idea: one thread owns the engine, everything else talks to it through queues",
+            p("The scheduler, the block pool and the model have no locks, so two threads calling <code>add_request</code> and <code>step</code> at once would corrupt them. The server therefore builds the engine <i>inside</i> one thread, turns every request into a message on an inbox queue, and returns every token on a per-request queue. "
+              "An HTTP handler thread never touches the engine: it parses and validates, waits for \"admitted / queue full / invalid\", then drains its queue into a socket. A forward pass takes tens of milliseconds and must not wait for a slow client."),
+            flow(["client request", "handler thread: parse, validate, tokenize", "inbox queue", "engine thread: add_request, step", "per-request queue", "handler thread: write SSE", "client"]),
+            terms([("SSE", "server-sent events: <code>Content-Type: text/event-stream</code>, each event <code>data: {...}</code> and a blank line, the last <code>data: [DONE]</code>"),
+                   ("liveness vs readiness", "<code>/healthz</code> says the process is alive; <code>/readyz</code> says it should be sent traffic. A model that takes minutes to load is alive and not ready"),
+                   ("drain", "stop admitting, let what is running finish for a grace period, cancel the rest, exit"),
+                   ("histogram", "counts per fixed bucket, each counting the observations less than or equal to its edge; a scraper reads a quantile back by interpolating")])),
+        sec("The contract, one behaviour at a time",
+            table(["when", "the server"], [["the queue is full (<code>max_queue</code>)", "<b>429</b> with <code>Retry-After</code>, at once; the requests already admitted are untouched"],
+                                          ["loading, draining or crashed", "<b>503</b> with <code>Retry-After</code>; <code>/readyz</code> is 503 too, <code>/healthz</code> stays 200 unless the engine thread died"],
+                                          ["the client hangs up (mid-stream or while waiting)", "the handler cancels; the engine frees the request's blocks at its next iteration"],
+                                          ["SIGTERM", "no new work; in-flight requests finish for up to <code>drain_grace_s</code>; the rest finish <code>cancelled</code>; the process exits 0"],
+                                          ["the request outlives <code>request_timeout_s</code>", "aborted: 504, or <code>finish_reason: timeout</code> in a stream"],
+                                          ["a field outside the documented subset, a bad token id, a prompt with no room", "<b>400</b>; it never reaches the engine"]])),
+        sec("Try it: what a bucket grid can say", widget("servehist", "Cumulative counts and the quantile a scraper would read")),
+        sec("What was measured",
+            p(tag("measured") + " <b>One client: HTTP costs nothing you can see.</b> The same 24-request closed loop (64-token prompts, 32 output tokens, our 300M model on MPS) ran 29.3, 29.4 and 29.5 tok/s in process with no tokenizer, and 29.2-29.6 with a tokenizer (detokenization), over HTTP, and over HTTP streaming: three runs, four ways, all inside 1%. "
+              "One run showed the tokenizer row at 25.6; the two repeats did not, so it was noise. The cost floor with a tiny model that costs almost nothing: a whole one-token request over HTTP takes 1.6 ms, a <code>GET /healthz</code> 0.12 ms, and the HTTP cost per streamed token is about 0.08 ms, against the 32 ms a 300M step takes."),
+            p(tag("measured") + " <b>Four clients: about a tenth of the throughput.</b> In process 83.2, 83.6, 81.6 tok/s; over HTTP 73.7, 72.1, 71.8 (×0.86-0.89); streaming 73.4, 76.2, 76.9. Time to first token over HTTP is 0.21 s against 0.12 s. "
+              "<b>Part of the reason, measured:</b> the engine's batch averaged 3.85 requests over HTTP against 4.00 in process, because a client's next request arrives a moment after its last response, and only <i>after</i> the step in progress when the engine thread next looks at its inbox. That is about 4 of the roughly 10 points, from one run on a loaded laptop. "
+              "<b>The rest I did not isolate</b> (candidates: threads sharing the interpreter lock, one queue hand-off per token, a client process competing for cores)."),
+            p(tag("measured") + " <b>A queued request's wait is predictable.</b> With one slot, request A running and B queued behind it, B's first token comes (<i>n</i><sub>A</sub> + 1 − <i>j</i>) iterations after it arrives, where <i>j</i> is how many iterations A had done. Predicted 0.452 s, measured 0.433 s (−4%; two more runs −3%). "
+              "My first prediction used the 40 ms sleep alone and was 27% low every time: an iteration is the sleep plus the forward, scheduling and queue hand-offs, 50-55 ms here."),
+            p(tag("measured") + " <b>Little's law holds on a closed loop.</b> Four clients, 24 requests: λ = 21.07 per second, mean time in the server <i>W</i> = 0.170 s, λ<i>W</i> = 3.58 for 4 in the system: 10% under, which I attribute to the client's connect and the response write that the server does not time (not separately measured)."),
+            measured_note("journal 063 and math doc 063; one laptop (MPS), three repeated runs, a fourth for the batch size; every timing is wall-clock and noisy; the throughput figures are not a capacity statement for any other machine.")),
+        sec("What went wrong",
+            wrong(["<b>My non-streaming disconnect test failed and found a real bug</b>: the handler looked for a closed socket only when its queue was empty, but a request making a token every 30 ms never leaves it empty for 100 ms. The check now runs on a clock.",
+                   "<b>My tests hung up on nothing.</b> <code>HTTPConnection.close()</code> does not close the socket while the response object still holds a reference to it, so the server saw a live client and nothing aborted.",
+                   "<b>The first tiny-model tests had a context of 32 tokens</b>, so \"a request still running when the test acts\" ended by context first. A 128-token model fixed it, and a test now checks that a context-limited finish reports <code>length</code>.",
+                   "<b>One mutant survived</b>: a crashed engine was still refused with 503, by a different route. The refusal reason counter now pins which route.",
+                   "<b>My own mutation run left a planted bug in the file</b> when I killed it half-way. The script now restores the file on SIGTERM, and I checked every original line was back."])),
+    ]),
+    qa=[("Why one engine thread and not a lock?", "A lock would serialise the same work and make every handler wait for the forward pass; one thread owning all state makes the invariants true by construction, and the queues are where concurrency is allowed."),
+        ("Why does a full queue say 429 instead of waiting?", "A request that would wait longer than its client stays connected is cheaper refused: the client can try another replica at once, and the work was never started."),
+        ("Why is <code>/readyz</code> false while draining?", "So the load balancer stops sending new requests to a replica that is about to exit, while the ones already running finish."),
+        ("Why does the server export buckets and not a p95?", "Buckets add across replicas and over time; percentiles do not. The cost is that a quantile is only as sharp as the grid around it: the widest gap in ours is a factor of 3.")],
 ))
 
 LESSONS = L

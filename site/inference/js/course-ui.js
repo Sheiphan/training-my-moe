@@ -499,6 +499,30 @@
     update();
   };
 
+  /* ---------- 063: the serving surface ---------- */
+  mounts.servehist = (root) => {
+    const grid = select([["ttft", "TTFT grid (12 edges, 5 ms to 30 s)"], ["tpot", "TPOT grid (10 edges, 1 ms to 1 s)"], ["e2e", "End-to-end grid (13 edges, 10 ms to 120 s)"]], "ttft");
+    const ta = el("textarea", { "aria-label": "Observations" }, "0.03, 0.08, 0.12, 0.20, 0.40, 0.90, 1.50, 3.00");
+    const out = el("div", { class: "out" }), tbl = el("div"), note = el("p", { class: "note" });
+    const update = () => {
+      const edges = L.histogramGrid(grid.value), v = nums(ta.value).filter((x) => x >= 0);
+      out.textContent = ""; tbl.textContent = "";
+      if (!v.length) { note.textContent = "Enter some durations in seconds."; return; }
+      const counts = L.histogramCounts(v, edges);
+      tbl.append(table(["le (seconds)", "cumulative count"], edges.map((e, i) => [String(e), String(counts[i])]).concat([["+Inf", String(counts[counts.length - 1])]])));
+      for (const q of [0.5, 0.9, 0.99]) {
+        const est = L.histogramQuantile(counts, edges, q);
+        out.append(stat(`p${q * 100} read from the buckets`, fmt(est, 3) + " s", true), stat(`p${q * 100} exact`, fmt(L.percentile(v, q * 100), 3) + " s"));
+      }
+      out.append(stat("widest ratio between edges", fmt(L.widestRatio(edges), 2) + "×"));
+      note.textContent = "Cumulative: a bucket counts every observation less than or equal to its edge. The quantile is found by interpolating inside the bucket its rank falls in, so it is wrong by at most that bucket's width " +
+        "(a ratio of at most the grid's widest, above). The exact figure here uses the in-between convention of the percentiles lesson (048), which can differ from the bucket rule on a handful of values. The default list is the worked example of math doc 063, not a measurement.";
+    };
+    ta.addEventListener("input", update); grid.addEventListener("input", update);
+    root.append(label("Grid", grid), label("Observations (seconds), separated by commas or spaces", ta), out, tbl, note);
+    update();
+  };
+
   /* ---------- mount ---------- */
   document.querySelectorAll("[data-widget]").forEach((root) => {
     const build = mounts[root.dataset.widget];

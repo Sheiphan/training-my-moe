@@ -301,7 +301,7 @@
     factor and the straggler cost, worked by hand.
   - Syllabus week 12. _Requirements: 9_
 
-- [ ] 18. Serving surface
+- [x] 18. Serving surface
   - `qwenmoe/infer/server.py`, `metrics.py`, `scripts/serve.py`: `/v1/completions`
     (documented subset) with SSE streaming, `/healthz`, `/readyz`,
     `/metrics` (Prometheus text), bounded queue with `429`/`503` and
@@ -314,7 +314,8 @@
     warm-up completes; the metrics text parses and the histograms are
     monotonic.
   - Experiment: `bench_infer.py` against the HTTP server vs in-process, to
-    isolate HTTP and detokenization overhead.
+    isolate HTTP and detokenization overhead. (Done as `scripts/bench_server.py`,
+    which drives the engine workload instead of `bench_infer.py`'s `generate()`.)
   - Journal: the request path end to end (diagram), readiness vs liveness for
     a slow-loading model, why the engine thread is single.
   - Syllabus weeks 9 and 14. _Requirements: 10_

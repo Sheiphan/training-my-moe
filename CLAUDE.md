@@ -12,7 +12,7 @@ A Qwen-/DeepSeek-V2-era Mixture-of-Experts decoder-only transformer written from
 
 ```bash
 uv sync
-uv run pytest -q                              # ~1450 tests
+uv run pytest -q                              # ~1530 tests
 uv run pytest tests/test_moe.py -q            # one file
 uv run pytest tests/test_moe.py::test_name -q # one test
 
@@ -31,7 +31,8 @@ uv run python scripts/check_capacity.py --preset SCALE_300M   # will this config
 # inference engineering (each bench takes --checkpoint runs/.../x.pt or --hf-dir <Qwen3-1.7B folder> (with `uv run --group realmodel`), and --device mps|cuda|cpu; see each script's docstring)
 uv run python scripts/bench_infer.py --checkpoint <ckpt> --device mps      # baseline: TTFT, inter-token latency, tok/s of generate()
 uv run python scripts/profile_decode.py --checkpoint <ckpt>                # where one decode step goes
-# one benchmark per feature, same flags: scripts/bench_batch.py, bench_paged.py, bench_engine.py, bench_engine_overhead.py, bench_chunked.py, bench_prefix.py, bench_streaming.py, bench_speculative.py, quantize.py (task 16: perplexity, bytes, speed per quantization variant), bench_moe.py (task 17: experts touched, imbalance, estimated EP cost, gather path)
+# one benchmark per feature, same flags: scripts/bench_batch.py, bench_paged.py, bench_engine.py, bench_engine_overhead.py, bench_chunked.py, bench_prefix.py, bench_streaming.py, bench_speculative.py, quantize.py (task 16: perplexity, bytes, speed per quantization variant), bench_moe.py (task 17: experts touched, imbalance, estimated EP cost, gather path), bench_server.py (task 18: HTTP against in-process)
+uv run python scripts/serve.py --checkpoint <ckpt> --device mps --port 8000   # task 18: HTTP server; SIGTERM drains
 uv run pytest tests/test_engine_matrix.py -q                               # the engine == generate() across every configuration
 uv run python scripts/watch_run.py runs/<name> [--once]       # health check of a live run's logs/train.jsonl
 ```
@@ -58,6 +59,7 @@ There is no linter or formatter configured. `main.py` is a placeholder.
   - Measuring: `budget` (KV bytes, roofline arithmetic, no model built), `hardware` (measures bandwidth and matmul throughput), `workload` + `bench` + `backends` (benchmark harness over `generate()`).
   - Batching and cache: `batch` (static batched generation, `generate_batch`), `paged_cache` (paged KV cache: `BlockPool`/`BlockTable`, gather-then-attend; `generate_batch(kv_pool=...)`).
   - The engine: `request` + `scheduler` + `engine` (continuous batching, preemption by recompute) with `engine_bench` (replays a workload against it and a static-batching server). Behind `EngineConfig`: `chunked_prefill`, `prefix_caching` (`prefix_cache`), `speculative` = off/ngram/mtp (`speculative`: drafters, one verify forward per decode row, rollback with `BlockTable.truncate`), `weight_quant` = none/int8/int4 and `kv_quant` = none/int8 (`quant`: `QuantLinear` stores codes and per-group scales and dequantizes before the matmul, so it saves memory but is measured *slower*; `quantize_model` converts a model, never the router, norms, embedding or MTP head), `moe_gather_threshold` (a small-batch expert path, `dispatch_gather`; `moe_stats` measures experts touched and imbalance from real routing, `ep_model` is an *estimated* expert-parallel model), and, via `Engine(tokenizer=...)`, `streaming` (per-request seeds `SamplingParams.seed`, stop strings, incremental detokenization, async iterator).
+  - Serving: `server` (`InferenceServer`: `/v1/completions` with SSE, `/healthz`, `/readyz`, `/metrics`, 429/503 + `Retry-After`, disconnect => cancel, SIGTERM drain; **one engine thread owns all engine state**, handlers talk to it through queues) and `metrics` (Prometheus text, fixed histogram grids). Run with `scripts/serve.py`; `scripts/bench_server.py` measures HTTP against in-process.
   - Real model: `hf_import` (a pretrained dense Qwen3 into `ModelConfig(ffn_type="dense")`; needs the opt-in group `uv sync --group realmodel`, otherwise `uv sync` removes `transformers`).
   - The oracle for all of it is `generate()` under greedy decoding: `tests/test_engine_matrix.py` runs the engine over cache layout x chunked x prefix cache x speculation x pool size and requires every request to equal `generate()` alone. A new engine feature adds an axis there.
 

@@ -105,12 +105,8 @@ def test_check_fits_rejects_a_pool_smaller_than_one_sequence():
 ENGINE_FIELD_OWNER = {
 }
 SERVE_FIELD_OWNER = {
-    "host": "task 18",
-    "port": "task 18",
-    "request_timeout_s": "task 18",
-    "drain_grace_s": "task 18",
-    "retry_after_s": "task 18",
 }
+WIRED_BY_SERVE = {"host", "port", "request_timeout_s", "drain_grace_s", "retry_after_s"}      # task 18: scripts/serve.py
 
 
 # Fields a script already exposes: the reachability test below reads them from the parser itself, so a new
@@ -150,11 +146,24 @@ def test_every_engine_field_has_an_owning_task():
 
 def test_every_serve_field_has_an_owning_task():
     fields = {f.name for f in dataclasses.fields(ServeConfig)}
-    assert fields == set(SERVE_FIELD_OWNER), (
+    assert fields == set(SERVE_FIELD_OWNER) | WIRED_BY_SERVE, (
         "ServeConfig fields and the wiring ledger disagree. Missing from the "
-        f"ledger: {sorted(fields - set(SERVE_FIELD_OWNER))}; stale in the "
+        f"ledger: {sorted(fields - set(SERVE_FIELD_OWNER) - WIRED_BY_SERVE)}; stale in the "
         f"ledger: {sorted(set(SERVE_FIELD_OWNER) - fields)}"
     )
+
+
+def test_the_serve_fields_are_reachable_from_serve_py_and_reach_the_server():
+    from scripts.serve import build_parser, serve_config
+
+    dests = {a.dest for a in build_parser()._actions}
+    assert WIRED_BY_SERVE <= dests, sorted(WIRED_BY_SERVE - dests)
+    sc = serve_config(build_parser().parse_args(["--checkpoint", "x", "--host", "0.0.0.0", "--port", "9", "--request-timeout-s", "7.5",
+                                                 "--drain-grace-s", "2", "--retry-after-s", "5"]))
+    assert (sc.host, sc.port, sc.request_timeout_s, sc.drain_grace_s, sc.retry_after_s) == ("0.0.0.0", 9, 7.5, 2.0, 5)
+    assert serve_config(build_parser().parse_args(["--checkpoint", "x"])) == ServeConfig()     # no flag: the defaults, unchanged
+    # and every engine knob is available to the server too (one flag set, shared with the benchmarks)
+    assert WIRED_BY_BENCH_ENGINE <= dests
 
 
 def test_existing_configs_are_untouched():

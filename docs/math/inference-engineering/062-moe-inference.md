@@ -254,7 +254,7 @@ and ×1.00 to ×2.70 of *its own* active parameters' bytes.** The MoE's byte adv
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [061 Quantization](061-quantization.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [061 Quantization](061-quantization.md) · next: [063 The serving surface](063-serving-surface.md) →
 
 **This doc adds to the architecture:** the distinct experts a batch touches (enumerated, then the closed form), the bytes a step reads against a dense model of equal active size, the imbalance factor and why a perfect router is uneven at a small batch, expert-parallel volume and the straggler worked by hand (and for every one-token case), and what the gather path copies. (Code: `qwenmoe/infer/moe_stats.py, qwenmoe/infer/ep_model.py, qwenmoe/model/moe.py`.)
 
@@ -270,7 +270,7 @@ and ×1.00 to ×2.70 of *its own* active parameters' bytes.** The MoE's byte adv
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-062). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-063). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

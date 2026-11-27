@@ -54,25 +54,8 @@ def workload_shape(name: str) -> tuple[Distribution, Distribution]:
     raise ValueError(name)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--checkpoint", type=Path, default=None)
-    p.add_argument("--hf-dir", type=Path, default=None)
-    p.add_argument("--max-seq-len", type=int, default=4096, help="context cap for --hf-dir (the pool must hold one full sequence)")
-    p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
-    p.add_argument("--workload", choices=["task3", "mixed", "shared"], default="task3")
-    p.add_argument("--shared-frac", type=float, default=0.0, help="share of requests that start with the common prefix (workload shared)")
-    p.add_argument("--shared-len", type=int, default=160, help="length of the common prefix in tokens")
-    p.add_argument("--rates", type=float, nargs="+", default=[0.3, 0.6, 1.2, 2.4])
-    p.add_argument("--n-requests", type=int, default=60)
-    p.add_argument("--warmup-requests", type=int, default=5)
-    p.add_argument("--seed", type=int, default=12)
-    p.add_argument("--systems", nargs="+", choices=["baseline", "static", "engine"], default=["baseline", "static", "engine"])
-    p.add_argument("--slo-ttft", type=float, default=2.0, help="seconds, for goodput")
-    p.add_argument("--slo-tpot", type=float, default=0.12, help="seconds per token, for goodput")
-    p.add_argument("--stats-dir", type=Path, default=None, help="write the engine's per-iteration JSON lines here")
-    p.add_argument("--output", type=Path, default=None)
-    # every EngineConfig field task 10 (and task 9's pool) owns
+def add_engine_flags(p: argparse.ArgumentParser) -> None:
+    """Every `EngineConfig` field as a flag (shared with `scripts/serve.py`, task 18)."""
     d = EngineConfig()
     p.add_argument("--block-size", type=int, default=d.block_size)
     p.add_argument("--num-blocks", type=int, default=d.num_blocks)
@@ -92,6 +75,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--kv-quant", choices=["none", "int8"], default=d.kv_quant, help="task 16: int8 paged KV cache")
     p.add_argument("--moe-gather-threshold", type=int, default=d.moe_gather_threshold,
                    help="task 17: MoE layers use the gather expert path below this many tokens per forward (0 = off)")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--checkpoint", type=Path, default=None)
+    p.add_argument("--hf-dir", type=Path, default=None)
+    p.add_argument("--max-seq-len", type=int, default=4096, help="context cap for --hf-dir (the pool must hold one full sequence)")
+    p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    p.add_argument("--workload", choices=["task3", "mixed", "shared"], default="task3")
+    p.add_argument("--shared-frac", type=float, default=0.0, help="share of requests that start with the common prefix (workload shared)")
+    p.add_argument("--shared-len", type=int, default=160, help="length of the common prefix in tokens")
+    p.add_argument("--rates", type=float, nargs="+", default=[0.3, 0.6, 1.2, 2.4])
+    p.add_argument("--n-requests", type=int, default=60)
+    p.add_argument("--warmup-requests", type=int, default=5)
+    p.add_argument("--seed", type=int, default=12)
+    p.add_argument("--systems", nargs="+", choices=["baseline", "static", "engine"], default=["baseline", "static", "engine"])
+    p.add_argument("--slo-ttft", type=float, default=2.0, help="seconds, for goodput")
+    p.add_argument("--slo-tpot", type=float, default=0.12, help="seconds per token, for goodput")
+    p.add_argument("--stats-dir", type=Path, default=None, help="write the engine's per-iteration JSON lines here")
+    p.add_argument("--output", type=Path, default=None)
+    add_engine_flags(p)
     return p
 
 

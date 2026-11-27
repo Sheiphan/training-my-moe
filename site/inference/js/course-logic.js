@@ -347,7 +347,52 @@
     return total / n;
   }
 
+  /* ---------- 063: the serving surface (qwenmoe/infer/metrics.py, server.py; math doc 063 Parts 1, 2 and 5) ---------- */
+
+  /** The fixed bucket grids of metrics.py, in seconds. A test compares them with the Python constants. */
+  const HISTOGRAM_GRIDS = {
+    ttft: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30],
+    tpot: [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1],
+    e2e: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120],
+  };
+  function histogramGrid(name) {
+    return HISTOGRAM_GRIDS[name];
+  }
+  /** Cumulative bucket counts: for each edge the number of values <= it ("le" is less-than-or-equal), then the +Inf total. */
+  function histogramCounts(values, edges) {
+    return edges.map((e) => values.filter((v) => v <= e).length).concat([values.length]);
+  }
+  /** A quantile as a scraper estimates it (PromQL histogram_quantile): find the first bucket whose cumulative count reaches the rank q x total,
+   *  then interpolate linearly inside it. Above the last finite edge the estimate saturates at that edge. counts has one more entry than edges (+Inf). */
+  function histogramQuantile(counts, edges, q) {
+    const total = counts[counts.length - 1];
+    if (total === 0) return NaN;
+    const rank = q * total;
+    let prevEdge = 0, prevCount = 0;
+    for (let i = 0; i < counts.length; i++) {
+      const edge = i < edges.length ? edges[i] : Infinity;
+      if (counts[i] >= rank) {
+        if (edge === Infinity) return prevEdge;
+        if (counts[i] === prevCount) return edge;
+        return prevEdge + ((edge - prevEdge) * (rank - prevCount)) / (counts[i] - prevCount);
+      }
+      prevEdge = edge;
+      prevCount = counts[i];
+    }
+    return prevEdge;
+  }
+  /** The widest ratio between neighbouring edges of a grid: the worst relative error of any quantile read from it (the first bucket has no lower edge). */
+  function widestRatio(edges) {
+    return Math.max(...edges.slice(1).map((e, i) => e / edges[i]));
+  }
+  /** Time to first token of a request that waits for a slot: the running request needs nA iterations in all and has done j of them when this one
+   *  arrives; this one's prefill is the next iteration, so its first token comes (nA + 1 - j) iterations of d seconds after it arrived. */
+  function queuedTtft(nA, j, d) {
+    return (nA + 1 - j) * d;
+  }
+
   return {
+    HISTOGRAM_GRIDS, histogramGrid, histogramCounts, histogramQuantile, widestRatio, queuedTtft,
     moeStepBytes, tokenStraggler,
     quantizeGroup, bytesPerWeight, dequantizeThenMatmulBytes, roundHalfEven,
     drawFromCdf, expectedTokensPerForward, breakEvenAlpha, speculationCost,

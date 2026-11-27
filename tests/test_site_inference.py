@@ -525,3 +525,68 @@ def test_token_straggler_matches_ep_model(N, k, G):
         slow.append(ep_model.estimate_layer(loads, **kw).straggler_slowdown)
     want = sum(slow) / len(slow)
     assert close(node([{"fn": "tokenStraggler", "args": [N, k, G]}])[0], want, 1e-9)
+
+
+# ---- 063: the serving surface -----------------------------------------------------------------------------------------
+
+def test_histogram_grids_are_the_python_constants():
+    from qwenmoe.infer import metrics
+
+    got = node([{"fn": "histogramGrid", "args": [k]} for k in ("ttft", "tpot", "e2e")])
+    assert got == [list(metrics.TTFT_BUCKETS), list(metrics.TPOT_BUCKETS), list(metrics.E2E_BUCKETS)]
+
+
+def test_histogram_counts_and_quantiles_match_the_registry_and_the_python_reader():
+    from qwenmoe.infer.metrics import Registry, histogram_series, parse_text, quantile_from_buckets
+
+    rng = random.Random(5)
+    for grid_name, edges in (("ttft", None), ("tpot", None), ("e2e", None)):
+        edges = node([{"fn": "histogramGrid", "args": [grid_name]}])[0]
+        for n in (1, 2, 7, 40):
+            values = [round(rng.lognormvariate(-2.0, 1.6), 4) for _ in range(n)] + ([edges[2], edges[-1]] if n > 2 else [])
+            reg = Registry()
+            h = reg.histogram("h", "h", edges)
+            for v in values:
+                h.observe(v)
+            (series,) = histogram_series(parse_text(reg.render()), "h").values()
+            want_counts = [int(c) for _, c in series["buckets"]]
+            qs = (0.0, 0.5, 0.9, 0.95, 0.99, 1.0)
+            got = node([{"fn": "histogramCounts", "args": [values, edges]}] + [{"fn": "histogramQuantile", "args": [want_counts, edges, q]} for q in qs])
+            assert got[0] == want_counts, (grid_name, n)
+            for q, g in zip(qs, got[1:]):
+                want = quantile_from_buckets(series["buckets"], q)
+                assert (g is None and math.isnan(want)) or close(g, want, 1e-12), (grid_name, n, q, g, want)
+
+
+def test_histogram_quantile_of_nothing_is_nan_and_saturates_at_the_last_edge():
+    got = node([{"fn": "histogramQuantile", "args": [[0, 0, 0], [1, 2], 0.5]}, {"fn": "histogramQuantile", "args": [[0, 0, 3], [1, 2], 0.5]}])
+    assert got[0] is None and got[1] == 2                        # JSON has no NaN; an all-in-+Inf histogram can only say "at least the last edge"
+
+
+def test_widest_ratio_is_the_python_arithmetic():
+    from qwenmoe.infer import metrics
+
+    for name, grid in (("ttft", metrics.TTFT_BUCKETS), ("tpot", metrics.TPOT_BUCKETS), ("e2e", metrics.E2E_BUCKETS)):
+        edges = node([{"fn": "histogramGrid", "args": [name]}])[0]
+        assert close(node([{"fn": "widestRatio", "args": [edges]}])[0], max(b / a for a, b in zip(grid, grid[1:])), 1e-12)
+
+
+@pytest.mark.parametrize("n_a,j,d", [(10, 2, 1.0), (10, 1, 0.5), (6, 5, 2.0), (3, 1, 0.25)])
+def test_queued_ttft_matches_the_engine_timeline(n_a, j, d):
+    """A holds the only slot for n_a iterations; B arrives after j of them. The engine (stub runner, a clock that advances d inside every
+    forward) stamps B's first token (n_a + 1 - j) iterations after B arrived."""
+    from tests.test_engine import StubRunner, cfg
+
+    clock = FakeClock()
+    runner = StubRunner()
+    for name in ("prefill", "decode"):
+        inner = getattr(runner, name)
+        setattr(runner, name, lambda reqs, _i=inner: (clock.advance(d), _i(reqs))[1])
+    eng = Engine(runner, BlockPool(16, 4), cfg(seqs=1, headroom=0, tokens=16, blocks=16), 16, clock)
+    eng.add_request([0, 1, 2, 3], SamplingParams(max_new_tokens=n_a))
+    for _ in range(j):
+        eng.step()
+    b = eng.add_request([0, 1, 2, 3], SamplingParams(max_new_tokens=2), arrival_time=clock.now())
+    while eng.has_unfinished:
+        eng.step()
+    assert close(b.token_times[0] - b.arrival_time, node([{"fn": "queuedTtft", "args": [n_a, j, d]}])[0], 1e-12)
