@@ -1,7 +1,7 @@
 """The deployment spec (inference spec task 23, Requirement 13.4; journal 064).
 
-The Deployment, Service, PodDisruptionBudget and HorizontalPodAutoscaler were accepted by a server-side dry run on a real API server
-(minikube), but no pod was ever started from them, so what can be checked offline is checked here: that they parse, that every
+`deploy/verify_minikube.py` runs these files on a laptop cluster (slow, needs Docker and minikube, so it is not part of the suite).
+What can be checked offline, on every run, is checked here: that they parse, that every
 flag in the container args is one `scripts/serve.py` accepts and parses to the `ServeConfig` the manifest's comments describe,
 that every metric an alert or the autoscaler names is one the server's `/metrics` page really exposes, and that the numbers
 that must agree with each other (the drain grace and the termination grace; the startup window and a model load) do.
@@ -91,6 +91,18 @@ def test_the_watchdog_fires_before_liveness_gives_up_and_the_probe_can_see_it(co
     lp = container["livenessProbe"]
     assert sc.stall_timeout_s <= lp["periodSeconds"] * lp["failureThreshold"] * 2     # a stall is reported within the order of the liveness window
     assert lp["timeoutSeconds"] < lp["periodSeconds"]
+
+
+def test_a_container_killed_by_a_probe_does_not_get_the_drain_grace(deployment, container):
+    """Observed on minikube (journal 064): a frozen process was restarted only after 124 s, because a liveness kill uses the pod's
+    termination grace, which is sized for draining healthy streams. A probe-level grace overrides it; a pod failing liveness or
+    startup has nothing to drain."""
+    pod_grace = deployment["spec"]["template"]["spec"]["terminationGracePeriodSeconds"]
+    pre_stop = int(container["lifecycle"]["preStop"]["exec"]["command"][1])
+    for probe in ("livenessProbe", "startupProbe"):
+        g = container[probe]["terminationGracePeriodSeconds"]
+        assert pre_stop < g <= 15 < pod_grace, (probe, g)                # long enough for the preStop pause, far short of the drain
+    assert "terminationGracePeriodSeconds" not in container["readinessProbe"]   # readiness never kills, and the API rejects the field there
 
 
 def test_readiness_leaves_the_endpoints_at_the_first_failure(container):

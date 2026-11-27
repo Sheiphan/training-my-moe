@@ -1,13 +1,14 @@
 # Inference server Deployment (inference spec task 23, Requirement 13.4; journal 064).
-# VALIDATED: a server-side dry run on a real API server (minikube, Kubernetes 1.34) accepted it, and tests/test_deploy_manifests.py cross-checks it against serve.py's
-# flags and the metrics page. NOT RUN: no pod was ever started from it (the attempt stopped when Docker Desktop's storage began
-# returning I/O errors while the 8.5 GB image was loaded into minikube), so the probe, rolling-update and drain behaviour is unobserved.
+# RUN on a one-node minikube with a CPU test image and a tiny model (deploy/verify_minikube.py, journal 064, "The manifests on a cluster"): first rollout,
+# a rolling update with streams in flight, pod deletion, a frozen process, evictions. NOT run on a GPU or a multi-node cluster; the
+# resources below have never been scheduled. tests/test_deploy_manifests.py cross-checks this file against serve.py and /metrics.
 #
 # Three probes, three different questions (see docs/runbook-inference-serving.md):
 #   startupProbe   /readyz   "has the model finished loading?"  Allowed to fail for up to 15 minutes, and while it has not
 #                            succeeded the kubelet runs neither of the other two, so a slow load is not a liveness failure.
 #   livenessProbe  /healthz  "is the process worth keeping?"    500 when the engine thread died or (stall_timeout_s) wedged.
-#                            Failing it restarts the container, which is the only recovery from a dead engine thread.
+#                            Failing it restarts the container: the recovery for a wedged engine. (A dead engine thread does not wait for
+#                            this probe: serve.py notices it and exits with code 1, so the container restarts on its own.)
 #   readinessProbe /readyz   "should traffic come here now?"    503 while draining, stalled or failed: the pod leaves the
 #                            Service's endpoints within one period, without being restarted.
 apiVersion: apps/v1
@@ -56,11 +57,15 @@ spec:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 5
             failureThreshold: 180           # 180 x 5 s = 15 min to load and warm up
+            terminationGracePeriodSeconds: 10   # a pod that never started has nothing to drain: see the liveness probe
           livenessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 10
             failureThreshold: 3             # 30 s of 500 -> restart (so a wedged step costs 30 s watchdog + 30 s here)
             timeoutSeconds: 5
+            # A container failing liveness has nothing to drain, but without this the kubelet gives it the POD's 90 s grace:
+            # measured on minikube, a frozen process was only restarted after 124 s (30 s of failures + 90 s); with it, see journal 064.
+            terminationGracePeriodSeconds: 10
           readinessProbe:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 2

@@ -2,9 +2,9 @@
 
 > Inference spec task 23, Requirement 13.3; journal [064](../journey_of_a_model/inference-engineering/064-capacity-overload-and-faults.md).
 > Every behaviour below was **measured** by `scripts/load_test.py faults` on one laptop (300M model, MPS) or asserted by
-> `tests/test_faults.py`; the alert thresholds and the Kubernetes behaviour are **not measured**: the manifests in
-> [`deploy/k8s/`](../deploy/k8s/) were accepted by a server-side dry run on a real API server (minikube) but no pod was ever run from them. Where a step says "the kubelet restarts the pod", that is what
-> the manifest asks for, not something that was seen happen.
+> `tests/test_faults.py`. The Kubernetes behaviour marked **(minikube)** was observed once on a one-node laptop cluster with a CPU test image
+> and a tiny model ([`deploy/verify_minikube.py`](../deploy/verify_minikube.py), journal 064, "The manifests on a cluster"). It was **not** observed on a GPU, on more than
+> one node or with a real model; the alert thresholds are **not measured**; the `PrometheusRule` and the autoscaler were not exercised.
 
 ## What the server is, in four sentences
 
@@ -72,8 +72,11 @@ being draining, a rollout is stuck. `engine_failed`: next section.
 **Signature:** `/healthz` 500 `engine_failed` with the exception text, `qwenmoe_ready` 0, every new completion 503 + `Retry-After`.
 **Measured:** with an injected exception on the 7th step, all four in-flight streams ended within the same 0.92 s with an error
 event naming the failure (none hung), a new request was answered 503 in 2 ms, `/healthz` 500, `/readyz` 503, and no handler was
-left in flight. **The pool is not recoverable**: the engine and its blocks die with the thread, so recovery is a process restart,
-which the liveness probe asks the kubelet to do within 30 s.
+left in flight. **The pool is not recoverable**: the engine and its blocks die with the thread, so recovery is a process restart.
+Under [`scripts/serve.py`](../scripts/serve.py) the restart does **not** wait for a probe: the main loop sees the dead engine, closes the
+server and exits with code 1, so the container restarts at once (the injected-fault measurement above ran the server inside the load
+test's own process, which is why it could still be probed). The 500 from `/healthz` is what a supervisor of an embedded server would act on.
+A repeating exit shows up as a rising restart count and `CrashLoopBackOff`.
 
 **First actions:** read the exception from `/healthz` or the pod log. A CUDA out-of-memory or an `OutOfBlocks`/assertion points at a
 sizing or a code bug; do not just restart in a loop. There is **no per-request fault isolation**: one request that crashes a step
@@ -140,11 +143,18 @@ trickles (all of them) gets the large end. Linux was **not** measured here; the 
   flips `/readyz` to 503 (leaves the endpoints), refuses new work with 503 + `Retry-After`, lets in-flight streams finish for
   `--drain-grace-s` (60 s), cancels the rest, and exits. `terminationGracePeriodSeconds` (90) must exceed preStop (5) + drain grace + margin.
   **Streams longer than the drain grace are cut mid-answer**; set the grace above the p99 end-to-end time.
-* **Autoscaling:** on `qwenmoe_queue_depth` (average per pod), not CPU. Scale-up is immediate, scale-down waits 10 minutes, because a new replica takes minutes to load.
+* **Observed (minikube):** a rolling update with four streams in flight finished all four and answered all 55 short requests, with never fewer
+  than 3 ready endpoints; the same with `--drain-grace-s=1` cut all four (`finish_reason: cancelled`). Deleting a pod waited 31 s for its streams.
+  Two evictions in a row: the second was refused by the disruption budget.
+* **How long a broken replica takes to be replaced (minikube).** A frozen process left the endpoints in 3.3 s and was restarted after **38.7 s**
+  (3 liveness failures at 10 s, then the probe's own 10 s grace). Before the probe-level `terminationGracePeriodSeconds` it took **124.1 s**,
+  because the kubelet gave it the pod's 90 s drain grace. A wedged engine step adds the watchdog's 30 s in front (derived, not observed on the cluster).
+* **CPU deployments:** set the torch thread count (`OMP_NUM_THREADS`); three pods each using every core of one machine ran about 20 times slower (minikube).
+* **Autoscaling** (not exercised: it needs a custom-metrics adapter; without one the HPA reports `ScalingActive=False`): on `qwenmoe_queue_depth` (average per pod), not CPU. Scale-up is immediate, scale-down waits 10 minutes, because a new replica takes minutes to load.
 * **Capacity:** `scripts/capacity_plan.py` turns a measured sweep into a replica count and **labels it estimated** (journal 064).
 
 ## What is not covered here
 
 No TLS, no authentication, no per-client fairness or rate limit, no request isolation, no multi-replica routing policy (a plain
 Service load-balances connections, not load; a router that picks by `queue_depth` would be better and is not built), no
-disaggregated prefill/decode. A replica *kill* (SIGKILL, node loss) is not the same as a drain and was **not tested**.
+disaggregated prefill/decode. A node loss is not the same as a drain and was **not tested**; neither was a `SIGKILL` of a serving process.

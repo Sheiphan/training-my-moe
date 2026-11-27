@@ -243,7 +243,7 @@ def faults(args) -> dict:
             "in_flight_results": [{"status": r.status, "error": r.error, "e2e_s": round(r.e2e_s, 3), "events_before_failure": len(r.token_times_s)} for r in res],
             "new_request": {"status": refused.status, "retry_after": refused.retry_after, "answered_in_s": round(time.monotonic() - t, 3)},
             "healthz": hz, "readyz": rz, "handlers_in_flight": s._inflight,
-            "state": "process must be restarted: liveness 500 makes the supervisor do it; the dead engine's pool is abandoned with the process"}
+            "state": "process must be restarted (serve.py exits 1 by itself; an embedded server shows liveness 500); the dead engine's pool is abandoned with the process"}
     finally:
         s.close()
 

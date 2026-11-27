@@ -109,7 +109,7 @@ Each fault is injected into a live server (tiny model, a sleep in the runner) an
 | a wedged step, **no** watchdog | `/healthz` 200, `/readyz` 200, new requests get no answer | recovers when the step returns; pool clean |
 | a wedged step, `stall_timeout_s` | `/healthz` 500, `/readyz` 503, new requests 503 at once | recovers when the step returns; pool clean |
 | 6 requests into 34 blocks | all 200, all `length`, preemptions > 0 | pool clean (preemption costs time, not correctness) |
-| engine thread dies | every in-flight request gets an error event, new requests 503 in ~2 ms, `/healthz` 500 | **process not recoverable**; the supervisor restarts it |
+| engine thread dies | every in-flight request gets an error event, new requests 503 in ~2 ms, `/healthz` 500 | **process not recoverable**; `serve.py` exits with code 1 and is restarted |
 
 The measured 300M versions of these (stuck 4 s, 20-block pool, an injected exception on the 7th step) are in the journal.
 

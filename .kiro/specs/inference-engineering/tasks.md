@@ -383,7 +383,8 @@
     concurrency, from this repo's own measured curve, every assumption listed.
   - Done out of order (tasks 19-22 need a GPU), 2026-11-27: `capacity.py`, `loadtest.py`, `scripts/load_test.py`, `scripts/capacity_plan.py`,
     `deploy/`, `docs/runbook-inference-serving.md`, journal 064. The overload run did **not** bring admitted p99 TTFT inside the SLO at any queue bound
-    tried (2, 4, 8); the manifests passed a server-side dry run on minikube but no pod was run from them (the image build found a missing README copy).
+    tried (2, 4, 8); the manifests were run on a one-node minikube with a CPU test image (journal 064, "The manifests on a cluster"), which found a liveness-grace flaw
+    (fixed); autoscaling and the alert rules were not exercised.
   - Syllabus weeks 14-15. _Requirements: 13_
 
 - [ ] 24. Capstone report
