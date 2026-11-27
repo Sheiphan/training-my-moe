@@ -46,6 +46,14 @@ class HttpResult:
     token_times_s: list[float] = field(default_factory=list)      # arrival of each SSE event that carried text
     finish_reason: str | None = None
     error: str | None = None
+    output_tokens: int | None = None          # from the stream's `usage` chunk; None if the server sent none
+    requested_tokens: int | None = None
+
+    @property
+    def tokens(self) -> int:
+        """Output tokens: the server's own count when it gave one, else the number of text events (which undercounts when
+        one event carries several tokens, or a token adds no text)."""
+        return self.output_tokens if self.output_tokens is not None else len(self.token_times_s)
 
     @property
     def ttft_s(self) -> float | None:
@@ -53,8 +61,9 @@ class HttpResult:
 
     @property
     def tpot_s(self) -> float | None:
-        n = len(self.token_times_s)
-        return (self.finish_s - self.token_times_s[0]) / (n - 1) if n > 1 else None
+        """Time per output token after the first, by token count (`tokens`)."""
+        n = self.tokens
+        return (self.finish_s - self.token_times_s[0]) / (n - 1) if n > 1 and self.token_times_s else None
 
     @property
     def e2e_s(self) -> float:
@@ -63,10 +72,11 @@ class HttpResult:
 
 def http_completion(port: int, body: dict, *, host: str = "127.0.0.1", timeout: float = 120.0, t0: float | None = None,
                     arrival_s: float | None = None, index: int = 0) -> HttpResult:
-    """One streaming `POST /v1/completions` on its own connection. Never raises: a failure is recorded in the result."""
+    """One streaming `POST /v1/completions` on its own connection: `body` as given, plus `stream: true`. Put
+    `stream_options: {include_usage: true}` in it to have the server count the tokens. Never raises: a failure is recorded."""
     t0 = time.monotonic() if t0 is None else t0
     arrival = (time.monotonic() - t0) if arrival_s is None else arrival_s
-    res = HttpResult(index, arrival, arrival, 0)
+    res = HttpResult(index, arrival, arrival, 0, requested_tokens=body.get("max_tokens"))
     c = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
         c.request("POST", "/v1/completions", body=json.dumps({**body, "stream": True}), headers={"Content-Type": "application/json"})
@@ -74,6 +84,7 @@ def http_completion(port: int, body: dict, *, host: str = "127.0.0.1", timeout: 
         res.status = r.status
         res.retry_after = r.getheader("Retry-After")
         if r.status != 200:
+            res.error = f"HTTP {r.status}: {r.read(500).decode(errors='replace')}" if r.status not in (429, 503) else None
             r.read()
         else:
             for line in r:
@@ -81,12 +92,16 @@ def http_completion(port: int, body: dict, *, host: str = "127.0.0.1", timeout: 
                     continue
                 obj = json.loads(line[6:])
                 if "error" in obj:
-                    res.error = obj["error"]["message"]
+                    res.error = obj["error"]["message"] if isinstance(obj["error"], dict) else str(obj["error"])
+                    continue
+                if obj.get("usage") and obj["usage"].get("completion_tokens") is not None:
+                    res.output_tokens = obj["usage"]["completion_tokens"]
+                if not obj.get("choices"):                               # the usage chunk has none
                     continue
                 ch = obj["choices"][0]
-                if ch["text"]:
+                if ch.get("text"):
                     res.token_times_s.append(time.monotonic() - t0)
-                if ch["finish_reason"]:
+                if ch.get("finish_reason"):
                     res.finish_reason = ch["finish_reason"]
     except Exception as exc:                                       # noqa: BLE001 - a failed request is a data point
         res.error = repr(exc)
@@ -96,7 +111,8 @@ def http_completion(port: int, body: dict, *, host: str = "127.0.0.1", timeout: 
     return res
 
 
-def run_open_loop(port: int, bodies: list[dict], rate_rps: float, *, seed: int = 0, timeout: float = 120.0) -> tuple[list[HttpResult], float]:
+def run_open_loop(port: int, bodies: list[dict], rate_rps: float, *, seed: int = 0, timeout: float = 120.0,
+                  host: str = "127.0.0.1") -> tuple[list[HttpResult], float]:
     """Send `bodies` at Poisson instants of mean rate `rate_rps`; wait for all; return (results in send order, the realised rate)."""
     rng = random.Random(seed)
     t = 0.0
@@ -109,7 +125,7 @@ def run_open_loop(port: int, bodies: list[dict], rate_rps: float, *, seed: int =
     t0 = time.monotonic()
 
     def send(i: int) -> None:
-        results[i] = http_completion(port, bodies[i], timeout=timeout, t0=t0, arrival_s=offsets[i], index=i)
+        results[i] = http_completion(port, bodies[i], host=host, timeout=timeout, t0=t0, arrival_s=offsets[i], index=i)
 
     for i, off in enumerate(offsets):
         delay = off - (time.monotonic() - t0)
@@ -147,6 +163,14 @@ def summarize_http(results: list[HttpResult], realised_rps: float, warmup: int =
     if ok:
         row["e2e_mean_s"] = sum(r.e2e_s for r in ok) / len(ok)
         row["e2e_p99_s"] = percentile([r.e2e_s for r in ok], 99)
+    if ok:
+        total = sum(r.tokens for r in ok)
+        row["output_tokens_per_s"] = total / window if window > 0 else None
+        row["usage_missing"] = sum(1 for r in ok if r.output_tokens is None)          # counted by text events instead
+        row["wrong_length"] = sum(1 for r in ok if r.output_tokens is not None and r.requested_tokens is not None and r.output_tokens != r.requested_tokens)
+    errors = sorted({r.error for r in other if r.error})
+    if errors:
+        row["errors"] = [e[:300] for e in errors[:5]]
     retry = {r.retry_after for r in shed}
     row["retry_after_values"] = sorted(x for x in retry if x is not None)
     row["shed_without_retry_after"] = sum(1 for r in shed if r.retry_after is None)

@@ -29,6 +29,7 @@ import statistics
 import time
 from pathlib import Path
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.config import EngineConfig
 from qwenmoe.infer.bench import MonotonicClock, percentile
 from qwenmoe.infer.engine import Engine
@@ -46,6 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hf-dir", type=Path, default=None)
     p.add_argument("--max-seq-len", type=int, default=4096)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--shorts", type=int, default=6)
     p.add_argument("--short-prompt", type=int, default=16)
     p.add_argument("--short-out", type=int, default=48)
@@ -159,7 +161,7 @@ def main() -> None:
         tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
         label = str(args.checkpoint)
         args.max_seq_len = model.config.max_seq_len
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     corpus = tok.encode(CORPUS.read_text(errors="ignore")[:300_000])
     result = {"model": label, "environment": describe_environment(device), "dtype": str(next(model.parameters()).dtype),
               "max_seq_len": model.config.max_seq_len, "args": {k: str(v) for k, v in vars(args).items()}, "alone": [], "scenarios": []}

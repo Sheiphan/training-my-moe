@@ -412,7 +412,7 @@ which of three answers is used.
 #### 4·NoPE — the spine
 
 `NoPositional.apply_to_qk` returns `q, k` **unchanged**
-([`positional.py:82-85`](../../../qwenmoe/model/positional.py#L82)). Position
+([`positional.py:107-110`](../../../qwenmoe/model/positional.py#L107)). Position
 information then enters *only* through the causal mask of Step 9 (a
 causally-masked model can still infer position from "how many tokens can I
 see"; Kazemnejad et al. 2023). Our main trace uses this so the arithmetic
@@ -428,7 +428,7 @@ here we execute it on our numbers.
 
 **Frequencies.** For `head_dim` $d_k = 2$ there is exactly *one* 2-D pair,
 with inverse frequency
-([`positional.py:31`](../../../qwenmoe/model/positional.py#L31))
+([`positional.py:57`](../../../qwenmoe/model/positional.py#L57))
 
 $$\text{inv\_freq}_0 = \theta^{-0/d_k} = 10000^{0} = 1.$$
 
@@ -443,7 +443,7 @@ So the rotation angle for a token at position $m$ is $m \cdot 1 = m$
 
 **The rotation.** `apply_to_qk` computes
 `q_rot = q * cos + rotate_half(q) * sin`
-([`positional.py:60`](../../../qwenmoe/model/positional.py#L60)), where
+([`positional.py:85`](../../../qwenmoe/model/positional.py#L85)), where
 `rotate_half([a, b]) = [-b, a]`. Plug in: for a length-2 vector
 $z = [a, b]$ at angle $\phi$,
 
@@ -501,7 +501,7 @@ the verify script prints the full `rope` output.
 #### 4·ALiBi (`positional_scheme="alibi"`)
 
 `AlibiBias.apply_to_qk` also returns `q, k` **unchanged**
-([`positional.py:108-111`](../../../qwenmoe/model/positional.py#L108)); ALiBi
+([`positional.py:136-139`](../../../qwenmoe/model/positional.py#L136)); ALiBi
 instead adds a bias to the *scores*, handled in Step 8.
 
 ---
@@ -709,19 +709,19 @@ if bias is not None:
 ```
 
 For **NoPE and RoPE**, `attention_bias` returns `None`
-([`positional.py:64-65`](../../../qwenmoe/model/positional.py#L64)) — nothing
+([`positional.py:89-90`](../../../qwenmoe/model/positional.py#L89)) — nothing
 is added, and the spine skips this step. Only **ALiBi** (Press et al. 2021)
 uses it.
 
 **ALiBi's bias** at query $i$, key $j$ for head $h$ is
 $b_{h}(i, j) = (j - i)\cdot m_h$ where $m_h > 0$ is a fixed per-head slope
-([`positional.py:119-143`](../../../qwenmoe/model/positional.py#L119)). For a
+([`positional.py:147-171`](../../../qwenmoe/model/positional.py#L147)). For a
 past key ($j < i$) the bias is negative and grows more negative the
 further back $j$ is — "recent tokens matter more." No learned parameters,
 so it extrapolates to unseen lengths.
 
 **Slopes** for $H = 2$ heads
-([`positional.py:155-157`](../../../qwenmoe/model/positional.py#L155)):
+([`positional.py:183-185`](../../../qwenmoe/model/positional.py#L183)):
 $\text{start} = 2^{-8/H} = 2^{-4} = 0.0625$, then
 $m_h = \text{start}^{\,h}$ for $h = 1, \dots, H$:
 
@@ -1325,7 +1325,7 @@ the running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Positional: NoPE / RoPE / ALiBi | [004 · Step 4 — Positional transform](004-attention-gqa.md#step-4--positional-transform) | [journal 004](../../../journey_of_a_model/qwen-moe-from-scratch/004-attention-gqa.md) | [`qwenmoe/model/positional.py:23`](../../../qwenmoe/model/positional.py#L23) |
+| Positional: NoPE / RoPE / ALiBi | [004 · Step 4 — Positional transform](004-attention-gqa.md#step-4--positional-transform) | [journal 004](../../../journey_of_a_model/qwen-moe-from-scratch/004-attention-gqa.md) | [`qwenmoe/model/positional.py:44`](../../../qwenmoe/model/positional.py#L44) |
 | Attention: GQA, causal softmax | [004 · Part 2 — The forward pass, one operation at a time](004-attention-gqa.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 004](../../../journey_of_a_model/qwen-moe-from-scratch/004-attention-gqa.md) | [`qwenmoe/model/attention.py:113`](../../../qwenmoe/model/attention.py#L113) |
 
 **Verified by:** [`verify_004_attention_gqa.py`](verify_004_attention_gqa.py) (`uv run python docs/math/qwen-moe-from-scratch/verify_004_attention_gqa.py`); latest results in [verify-status.md](../verify-status.md).
@@ -1334,7 +1334,7 @@ the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

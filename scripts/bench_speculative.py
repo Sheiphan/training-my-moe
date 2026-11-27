@@ -39,6 +39,7 @@ from pathlib import Path
 
 import torch
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.config import EngineConfig
 from qwenmoe.infer.bench import MonotonicClock
 from qwenmoe.infer.engine import Engine, PagedRunner
@@ -59,6 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hf-dir", type=Path, default=None)
     p.add_argument("--max-seq-len", type=int, default=4096)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--only", nargs="+", choices=["verifycost", "endtoend", "headaccuracy", "ngramcover"], default=None)
     p.add_argument("--drafters", nargs="+", choices=["ngram", "mtp"], default=["ngram"])
     p.add_argument("--workloads", nargs="+", choices=["fresh", "quote"], default=["fresh", "quote"])
@@ -302,7 +304,7 @@ def main() -> None:
         model.load_state_dict(ck["model_state_dict"])
         tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
         label = str(args.checkpoint)
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     max_seq_len = model.config.max_seq_len
     want = set(args.only or ["verifycost", "endtoend", "headaccuracy", "ngramcover"])
     corpus_path = args.corpus or (SHAKESPEARE if type(tok).__name__ == "CharTokenizer" else CORPUS)

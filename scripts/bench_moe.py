@@ -35,6 +35,7 @@ from pathlib import Path
 
 import torch
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.infer import budget, ep_model, moe_stats
 from qwenmoe.infer.engine import Engine
 from qwenmoe.infer.hardware import describe_environment
@@ -55,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--checkpoint", type=Path, required=True)
     p.add_argument("--device", default="auto")
+    add_dtype_flag(p)
     p.add_argument("--only", nargs="*", choices=["routing", "load", "bytes", "ep", "micro", "gather"], default=None)
     p.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
     p.add_argument("--prompt-len", type=int, default=32)
@@ -281,13 +283,13 @@ def main() -> None:
     args = build_parser().parse_args()
     device = select_device(args.device)
     src = Source(args)
-    model = src.fresh().to(device).eval()
+    model = to_inference(src.fresh(), device, args.dtype)
     if not hasattr(model.blocks[0], "moe"):
         raise SystemExit("this model is dense: bench_moe needs a Mixture-of-Experts checkpoint")
     max_seq_len = model.config.max_seq_len
     want = set(args.only or ["routing", "load", "bytes", "ep", "micro", "gather"])
     windows, origin = eval_windows(src, args)
-    result = {"model": src.label, "environment": describe_environment(device), "args": {k: str(v) for k, v in vars(args).items()},
+    result = {"model": src.label, "environment": describe_environment(device), "dtype": args.dtype, "args": {k: str(v) for k, v in vars(args).items()},
               "config": {"n_experts": model.config.n_routed_experts, "top_k": model.config.top_k, "n_layers": model.config.n_layers,
                          "n_shared": model.config.n_shared_experts, "d_model": model.config.d_model, "d_ff": model.config.d_ff},
               "eval": {"origin": origin, "windows": len(windows)}}

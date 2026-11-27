@@ -531,7 +531,7 @@ q_rope, k_rope = self.rope.apply_to_qk(q_rope, k_rope, positions)
 ```
 
 This calls the **exact same** `RotaryEmbedding` class task 3 already built
-and tested ([`positional.py:23-64`](../../../qwenmoe/model/positional.py#L23)),
+and tested ([`positional.py:44-89`](../../../qwenmoe/model/positional.py#L44)),
 just constructed with `head_dim = rope_head_dim = 2` instead of the full
 head width ([`attention.py:362`](../../../qwenmoe/model/attention.py#L362)).
 
@@ -589,7 +589,7 @@ halves.
 
 #### 6b. The rotation, computed
 
-`RotaryEmbedding.__init__` ([`positional.py:31`](../../../qwenmoe/model/positional.py#L31)):
+`RotaryEmbedding._fresh_buffers` ([`positional.py:57`](../../../qwenmoe/model/positional.py#L57)):
 
 $$\text{inv\_freq} = \theta^{-\,\text{arange}(0, d_h^R, 2)/d_h^R} = 10000^{-0/2} = [\,1\,].$$
 
@@ -597,7 +597,7 @@ With $d_h^R = 2$ there is exactly **one** frequency, and it is $1$
 **exactly** (not approximately — $\theta^0 = 1$ for any $\theta$; task 13
 noted `inv_freq[0] == 1.0` always). So the rotation angle for a token at
 position $m$ is $m\times 1 = m$ **radians**
-([`positional.py:34-39`](../../../qwenmoe/model/positional.py#L34)):
+([`positional.py:59-64`](../../../qwenmoe/model/positional.py#L59)):
 
 | position $m$ | angle (rad) | $\cos m$ | $\sin m$ |
 |---|---|---|---|
@@ -606,7 +606,7 @@ position $m$ is $m\times 1 = m$ **radians**
 | 2 | 2 | $-0.41614684$ | $0.90929743$ |
 
 `apply_to_qk` computes `q_rot = q * cos + rotate_half(q) * sin`
-([`positional.py:60`](../../../qwenmoe/model/positional.py#L60)), with
+([`positional.py:85`](../../../qwenmoe/model/positional.py#L85)), with
 `rotate_half([a, b]) = [-b, a]`
 ([`positional.py:18-20`](../../../qwenmoe/model/positional.py#L18)). For a
 2-D vector $[a,b]$ at angle $\phi$:
@@ -616,7 +616,7 @@ $$[a,b]\odot[\cos\phi,\cos\phi] + [-b,a]\odot[\sin\phi,\sin\phi]
 
 which is exactly the rotation from §1.1. ($\odot$ = elementwise multiply;
 `cos`/`sin` are length-2 here because `_angles` concatenates the single
-frequency with itself, [`positional.py:47`](../../../qwenmoe/model/positional.py#L47).)
+frequency with itself, [`positional.py:72`](../../../qwenmoe/model/positional.py#L72).)
 
 **Position 0** (angle 0, $\cos = 1$, $\sin = 0$): the rotation is the
 identity. $q^{R,(0)}_0 = [1,0]$, $q^{R,(1)}_0 = [0,1]$, $k^R_0 = [1,0]$
@@ -1314,7 +1314,7 @@ the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

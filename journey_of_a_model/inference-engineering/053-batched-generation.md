@@ -77,9 +77,9 @@ flowchart LR
 
 ## How it was measured
 
-[`bench_batch.py`](../../scripts/bench_batch.py#L61) times `generate_batch` twice per repetition on the *same* prompts, once
+[`bench_batch.py`](../../scripts/bench_batch.py#L62) times `generate_batch` twice per repetition on the *same* prompts, once
 making 1 token and once making 32, so the decode step is the difference and prefill cancels. Prompts are cut from the
-FineWeb-Edu corpus with exact lengths ([`Prepared`](../../scripts/bench_batch.py#L38) is a tokenizer shim for that). Scenarios:
+FineWeb-Edu corpus with exact lengths ([`Prepared`](../../scripts/bench_batch.py#L39) is a tokenizer shim for that). Scenarios:
 `equal` (64 tokens, no padding) and `ragged` (uniform 32-128). The first repetition is a warm-up; the table reports the median
 of the rest (3 for ours, 3 for Qwen3 in the rerun). **Wall-clock on a laptop, three repetitions: nothing here is a percentile.**
 

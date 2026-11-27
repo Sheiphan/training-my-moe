@@ -112,7 +112,7 @@ Measured: 24 requests in 1.14 s, $\lambda=21.07$/s, $W=0.170$ s, $\lambda W=\mat
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:137`](../../../qwenmoe/infer/server.py#L137) |
+| Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:138`](../../../qwenmoe/infer/server.py#L138) |
 
 **Verified by:** [`verify_063_serving.py`](verify_063_serving.py) (`uv run python docs/math/inference-engineering/verify_063_serving.py`); latest results in [verify-status.md](../verify-status.md).
 
@@ -120,7 +120,7 @@ Measured: 24 requests in 1.14 s, $\lambda=21.07$/s, $W=0.170$ s, $\lambda W=\mat
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -73,6 +73,7 @@ flowchart TB
     QUANT["Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul"]
     MOEINF["MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path"]
     SERVE["Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain"]
+    HALF["Half precision on a device: float32 positions and sampling, engine error against float32"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -182,6 +183,8 @@ flowchart TB
   ENGINE -.->|one thread owns it; add_request / cancel / step| SERVE
   STREAM -.->|text deltas become SSE events| SERVE
   SERVE -.->|a measured curve, an SLO, a bounded queue, a watchdog| CAP
+  QUANT -.->|bf16, the one speedup: what it may round| HALF
+  ENGINE -.->|checked against generate() on the device| HALF
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -193,7 +196,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD evaluation
   class SAMPLER,ROOF hardware
-  class CAP,STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE inference
+  class CAP,STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE,HALF inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -211,7 +214,7 @@ flowchart TB
 | combine aux losses (mean over layers) | [006 · Step 18 — Combine the per-block auxiliary losses ...](qwen-moe-from-scratch/006-full-model-assembly.md#step-18--combine-the-per-block-auxiliary-losses-mean-not-sum) | [journal 006](../../journey_of_a_model/qwen-moe-from-scratch/006-full-model-assembly.md) | [`qwenmoe/model/transformer.py:155`](../../qwenmoe/model/transformer.py#L155) |
 | MTP heads: extra-token prediction | [028 · Part 2 — MTP head, depth 1: MTPHead.forward, one ...](moe-modernization/028-multi-token-prediction.md#part-2--mtp-head-depth-1-mtpheadforward-one-operation-at-a-time) | [journal 028](../../journey_of_a_model/moe-modernization/028-multi-token-prediction.md) | [`qwenmoe/model/mtp.py:28`](../../qwenmoe/model/mtp.py#L28) |
 | attn_norm (RMSNorm) | [006 · Step 4 — Block 0: attn_norm(x) (RMSNorm, pre-norm...](qwen-moe-from-scratch/006-full-model-assembly.md#step-4--block-0-attn_normx-rmsnorm-pre-norm-position) | [journal 006](../../journey_of_a_model/qwen-moe-from-scratch/006-full-model-assembly.md) | [`qwenmoe/model/rmsnorm.py:8`](../../qwenmoe/model/rmsnorm.py#L8) |
-| Positional: NoPE / RoPE / ALiBi | [004 · Step 4 — Positional transform](qwen-moe-from-scratch/004-attention-gqa.md#step-4--positional-transform) | [journal 004](../../journey_of_a_model/qwen-moe-from-scratch/004-attention-gqa.md) | [`qwenmoe/model/positional.py:23`](../../qwenmoe/model/positional.py#L23) |
+| Positional: NoPE / RoPE / ALiBi | [004 · Step 4 — Positional transform](qwen-moe-from-scratch/004-attention-gqa.md#step-4--positional-transform) | [journal 004](../../journey_of_a_model/qwen-moe-from-scratch/004-attention-gqa.md) | [`qwenmoe/model/positional.py:44`](../../qwenmoe/model/positional.py#L44) |
 | Attention: GQA, causal softmax | [004 · Part 2 — The forward pass, one operation at a time](qwen-moe-from-scratch/004-attention-gqa.md#part-2--the-forward-pass-one-operation-at-a-time) | [journal 004](../../journey_of_a_model/qwen-moe-from-scratch/004-attention-gqa.md) | [`qwenmoe/model/attention.py:113`](../../qwenmoe/model/attention.py#L113) |
 | MLA: latent-compressed KV (alt. to GQA) | [016 · Step 1 — Compress once: the latent c^{KV}](qwen-moe-from-scratch/016-mla-attention.md#step-1--compress-once-the-latent-ckv) | [journal 016](../../journey_of_a_model/qwen-moe-from-scratch/016-mla-attention.md) | [`qwenmoe/model/attention.py:311`](../../qwenmoe/model/attention.py#L311) |
 | Fused SDPA path | [021 · Part 2 — The line where the paths part](moe-modernization/021-fused-attention-sdpa.md#part-2--the-line-where-the-paths-part) | [journal 021](../../journey_of_a_model/moe-modernization/021-fused-attention-sdpa.md) | [`qwenmoe/model/attention.py:222`](../../qwenmoe/model/attention.py#L222) |
@@ -237,7 +240,7 @@ flowchart TB
 | bf16 autocast | [024 · Part 3 — torch.autocast: derive the policy, then ...](moe-modernization/024-mixed-precision-and-z-loss.md#part-3--torchautocast-derive-the-policy-then-measure-it-on-the-real-model) | [journal 024](../../journey_of_a_model/moe-modernization/024-mixed-precision-and-z-loss.md) | [`qwenmoe/train/trainer.py:264`](../../qwenmoe/train/trainer.py#L264) |
 | Output z-loss | [024 · Part 5 — Cross-entropy's shift-invariance (the pr...](moe-modernization/024-mixed-precision-and-z-loss.md#part-5--cross-entropys-shift-invariance-the-proof-and-the-z-loss-on-real-numbers) | [journal 024](../../journey_of_a_model/moe-modernization/024-mixed-precision-and-z-loss.md) | [`qwenmoe/train/trainer.py:220`](../../qwenmoe/train/trainer.py#L220) |
 | Gradient accumulation (fair re-match) | [038 · Part 4 — The aux-loss does not decompose the same...](moe-modernization/038-gradient-accumulation-fair-rematch.md#part-4--the-aux-loss-does-not-decompose-the-same-way) | [journal 038](../../journey_of_a_model/moe-modernization/038-gradient-accumulation-fair-rematch.md) | [`qwenmoe/train/trainer.py:214`](../../qwenmoe/train/trainer.py#L214) |
-| generate(): decode loop | [011 · Part 2 — generate, one line at a time](qwen-moe-from-scratch/011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:173`](../../qwenmoe/model/generate.py#L173) |
+| generate(): decode loop | [011 · Part 2 — generate, one line at a time](qwen-moe-from-scratch/011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:174`](../../qwenmoe/model/generate.py#L174) |
 | min-p + repetition penalty | [030 · Part 3 — filter_min_p, line by line, adaptivity d...](moe-modernization/030-min-p-and-repetition-penalty.md#part-3--filter_min_p-line-by-line-adaptivity-derived-exactly) | [journal 030](../../journey_of_a_model/moe-modernization/030-min-p-and-repetition-penalty.md) | [`qwenmoe/model/generate.py:53`](../../qwenmoe/model/generate.py#L53) |
 | Scaling utils: count_params, Chinchilla budget | [009 · Part 4 — count_params: the walk](qwen-moe-from-scratch/009-scaling-law-utilities.md#part-4--count_params-the-walk) | [journal 009](../../journey_of_a_model/qwen-moe-from-scratch/009-scaling-law-utilities.md) | [`qwenmoe/train/scaling.py:47`](../../qwenmoe/train/scaling.py#L47) |
 | Multi-seed bands, param-matched d_ff | [032 · Part 3 — The code, line by line](moe-modernization/032-multi-seed-and-param-matched-ablations.md#part-3--the-code-line-by-line) | [journal 032](../../journey_of_a_model/moe-modernization/032-multi-seed-and-param-matched-ablations.md) | [`qwenmoe/train/compare.py:160`](../../qwenmoe/train/compare.py#L160) |
@@ -251,7 +254,7 @@ flowchart TB
 | MFU + roofline: why the MoE dispatch is slow | [044 · Part 4 — The roofline](moe-modernization/044-mfu-and-the-roofline.md#part-4--the-roofline) | [journal 044](../../journey_of_a_model/moe-modernization/044-forty-five-minutes-on-a-real-h100.md) | [`qwenmoe/model/moe.py:322`](../../qwenmoe/model/moe.py#L322) |
 | KV budget + decode roofline: bytes, FLOPs, floor | [047 · Part 4 — One decode step, and the roofline](inference-engineering/047-kv-budget-and-the-roofline.md#part-4--one-decode-step-and-the-roofline) | [journal 047](../../journey_of_a_model/inference-engineering/047-the-kv-budget-and-the-decode-roofline.md) | [`qwenmoe/infer/budget.py:255`](../../qwenmoe/infer/budget.py#L255) |
 | Benchmark harness: percentiles, open vs closed loop | [048 · Part 2 — Percentiles (HAND)](inference-engineering/048-percentiles-queues-and-the-baseline.md#part-2--percentiles-hand) | [journal 048](../../journey_of_a_model/inference-engineering/048-the-benchmark-harness-and-the-baseline.md) | [`qwenmoe/infer/bench.py:197`](../../qwenmoe/infer/bench.py#L197) |
-| Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](inference-engineering/049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:90`](../../scripts/profile_decode.py#L90) |
+| Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](inference-engineering/049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:95`](../../scripts/profile_decode.py#L95) |
 | Per-row positions + padding mask | [050 · Part 3 — The mask of one padded row (HAND)](inference-engineering/050-ragged-batches-positions-and-masks.md#part-3--the-mask-of-one-padded-row-hand) | [journal 050](../../journey_of_a_model/inference-engineering/050-per-row-positions-and-padding-masks.md) | [`qwenmoe/model/attention.py:86`](../../qwenmoe/model/attention.py#L86) |
 | MoE token_mask: pads never reach the router | [051 · Part 3 — The fix (COMPUTED)](inference-engineering/051-moe-ignores-padding.md#part-3--the-fix-computed) | [journal 051](../../journey_of_a_model/inference-engineering/051-moe-routing-ignores-padding.md) | [`qwenmoe/model/moe.py:526`](../../qwenmoe/model/moe.py#L526) |
 | Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](inference-engineering/052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../journey_of_a_model/inference-engineering/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:196`](../../qwenmoe/infer/hf_import.py#L196) |
@@ -263,7 +266,8 @@ flowchart TB
 | Speculative decoding: draft, verify in one forward, roll back | [059 · Part 1 — One verify forward, committed by hand (H...](inference-engineering/059-speculative-decoding.md#part-1--one-verify-forward-committed-by-hand-hand) | [journal 059](../../journey_of_a_model/inference-engineering/059-speculative-decoding.md) | [`qwenmoe/infer/speculative.py:43`](../../qwenmoe/infer/speculative.py#L43) |
 | Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul | [061 · Part 1 — Four weights, by hand (HAND, then COMPUTED)](inference-engineering/061-quantization.md#part-1--four-weights-by-hand-hand-then-computed) | [journal 061](../../journey_of_a_model/inference-engineering/061-quantization.md) | [`qwenmoe/infer/quant.py:121`](../../qwenmoe/infer/quant.py#L121) |
 | MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path | [062 · Part 1 — How many experts does a batch touch? (HA...](inference-engineering/062-moe-inference.md#part-1--how-many-experts-does-a-batch-touch-hand-then-computed) | [journal 062](../../journey_of_a_model/inference-engineering/062-moe-inference.md) | [`qwenmoe/infer/moe_stats.py:38`](../../qwenmoe/infer/moe_stats.py#L38) |
-| Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](inference-engineering/063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:137`](../../qwenmoe/infer/server.py#L137) |
+| Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](inference-engineering/063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:138`](../../qwenmoe/infer/server.py#L138) |
+| Half precision on a device: float32 positions and sampling, engine error against float32 | [065 · Part 1 — A bf16 number keeps 8 significant bits (...](inference-engineering/065-half-precision.md#part-1--a-bf16-number-keeps-8-significant-bits-hand) | [journal 065](../../journey_of_a_model/inference-engineering/065-preparing-for-the-gpu.md) | [`qwenmoe/infer/smoke.py:281`](../../qwenmoe/infer/smoke.py#L281) |
 
 ## Timeline
 

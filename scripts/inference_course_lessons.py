@@ -19,7 +19,7 @@ PHASES = {
 }
 
 UPCOMING = [
-    (19, "[GPU] The engine on CUDA, and an open engine as the baseline", "Needs a rented GPU. The first numbers that say what a real accelerator does."),
+    (19, "[GPU] The engine on CUDA, and an open engine as the baseline", "Needs a rented GPU. The scripts for the session are written and rehearsed on a laptop (journal 065); no number from a real accelerator exists yet."),
     (20, "Checkpoint", "Suite green; the comparison entry reviewed for any number I cannot trace."),
     (21, "[GPU] Tensor-parallel scaling", "Splitting one model across GPUs."),
     (22, "[GPU] Expert parallelism and disaggregation", "Putting experts on different GPUs; separating prefill from decode."),

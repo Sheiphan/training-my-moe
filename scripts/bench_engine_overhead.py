@@ -19,6 +19,7 @@ import argparse
 import statistics
 from pathlib import Path
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.config import EngineConfig
 from qwenmoe.infer.batch import generate_batch
 from qwenmoe.infer.bench import MonotonicClock, summarize
@@ -38,6 +39,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--checkpoint", type=Path, required=True)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--prompt-len", type=int, default=64)
     p.add_argument("--new-tokens", type=int, default=48)
     p.add_argument("--reps", type=int, default=7)
@@ -50,7 +52,7 @@ def main() -> None:
     model = QwenMoEModel(ck["model_config"])
     model.load_state_dict(ck["model_state_dict"])
     tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     corpus = tok.encode(CORPUS.read_text(errors="ignore")[:50_000])
     ids = corpus[1000:1000 + args.prompt_len]
     shim = _IdsTokenizer([ids])

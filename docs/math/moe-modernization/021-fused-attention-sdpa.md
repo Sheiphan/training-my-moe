@@ -147,7 +147,7 @@ $$
 
 Shapes: `q (1, 2, 3, 2)`, `k (1, 1, 3, 2)`, `v (1, 1, 3, 2)` — two query
 heads, **one** KV head. With `positional_scheme="nope"` the positional
-transform is the identity ([`positional.py:82-85`](../../../qwenmoe/model/positional.py#L82)),
+transform is the identity ([`positional.py:107-110`](../../../qwenmoe/model/positional.py#L107)),
 so these are also the vectors that reach the dot product.
 
 Doc 004 §Step 6–7 then gives the **scaled** score matrices
@@ -210,8 +210,8 @@ Line by line on our example:
   once; a KV-cache decode step would have one query at position `N-1` and
   `N` keys at `0…N-1`, and *then* they differ.
 - **L167** — `attention_bias_positions`. For `nope` and `rope` this
-  returns `None` ([`positional.py:67-70`](../../../qwenmoe/model/positional.py#L67),
-  [`:78-81`](../../../qwenmoe/model/positional.py#L90)). For `alibi` it
+  returns `None` ([`positional.py:92-95`](../../../qwenmoe/model/positional.py#L92),
+  [`:103-106`](../../../qwenmoe/model/positional.py#L115)). For `alibi` it
   returns a `(n_heads, 3, 3)` tensor of per-head positional biases
   (Part 6).
 - **L168** — the branch. For our `nope` spine: `bias is None` ✓,
@@ -649,7 +649,7 @@ softmax those entries are $e^{-\infty} = 0$ either way.
 ### 6.3 Solved by hand — head 0
 
 Slopes for $H = 2$ (doc 004 §Step 8;
-[`positional.py:152-164`](../../../qwenmoe/model/positional.py#L152)):
+[`positional.py:180-192`](../../../qwenmoe/model/positional.py#L180)):
 $\text{start} = 2^{-8/2} = 2^{-4} = 0.0625$, then $m_h = \text{start}^{\,h}$:
 
 $$m_1 = 0.0625, \qquad m_2 = 0.0625^2 = 0.00390625.$$
@@ -1025,7 +1025,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

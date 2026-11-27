@@ -32,6 +32,7 @@ from pathlib import Path
 
 import torch
 
+from qwenmoe.infer.precision import DTYPES, add_dtype_flag, to_inference
 from qwenmoe.config import EngineConfig
 from qwenmoe.infer.bench import MonotonicClock
 from qwenmoe.infer.engine import Engine
@@ -62,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hf-dir", type=Path, default=None)
     p.add_argument("--max-seq-len", type=int, default=4096)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--only", nargs="+", choices=["boundary", "parity", "holdback", "samplecost"], default=None)
     p.add_argument("--seeds", type=int, default=20)
     p.add_argument("--new-tokens", type=int, default=24)
@@ -212,7 +214,7 @@ def holdback(model, tok, corpus, args, max_seq_len) -> dict:
 
 def samplecost(vocab, device, args) -> dict:
     g = torch.Generator().manual_seed(0)
-    logits = torch.randn(8, vocab, generator=g).to(device)
+    logits = torch.randn(8, vocab, generator=g).to(device, DTYPES[args.dtype])       # sampling sees the model's logit precision
     history = torch.randint(0, vocab, (256,)).to(device)
     own = torch.Generator().manual_seed(1)                  # made once: the cost measured is the draw, not building a generator
 
@@ -282,7 +284,7 @@ def main() -> None:
         model.load_state_dict(ck["model_state_dict"])
         tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
         label = str(args.checkpoint)
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     max_seq_len = model.config.max_seq_len
     want = set(args.only or ["boundary", "parity", "holdback", "samplecost"])
     text = CORPUS.read_text(errors="ignore")[:300_000]

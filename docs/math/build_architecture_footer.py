@@ -95,6 +95,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "MOEINF": ("MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path", 62, "infer", None),
     "SERVE": ("Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain", 63, "infer", None),
     "CAP": ("Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog", 64, "infer", None),
+    "HALF": ("Half precision on a device: float32 positions and sampling, engine error against float32", 65, "infer", None),
 }
 
 GROUPS = [
@@ -165,6 +166,7 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("ENGINE", "MOEINF", "gather threshold per forward", DOT, None), ("BUDGET", "MOEINF", "uniform-routing floor, measured", DOT, None),
     ("ENGINE", "SERVE", "one thread owns it; add_request / cancel / step", DOT, None), ("STREAM", "SERVE", "text deltas become SSE events", DOT, None),
     ("SERVE", "CAP", "a measured curve, an SLO, a bounded queue, a watchdog", DOT, None),
+    ("QUANT", "HALF", "bf16, the one speedup: what it may round", DOT, None), ("ENGINE", "HALF", "checked against generate() on the device", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -319,6 +321,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     64: ("Capacity, overload and faults", "the sustainable rate of one replica from a measured curve (the last point inside the SLO, the knee never interpolated), replicas for 3,000 users by the response-time law and Little's law (151, estimated), the refusals, a bounded queue at 5.19 req/s (p99 TTFT 15.9 s unbounded, 3.06, 2.52, 2.15 s for bounds 8, 4, 2) and a prediction about it that was wrong by 37% and 75%, what a kernel send buffer absorbs from a client that never reads (463,730 bytes against 6,320 when capped), and four faults with their end state read from the block pool",
          "qwenmoe/infer/capacity.py, qwenmoe/infer/loadtest.py, qwenmoe/infer/server.py",
          "**Reuses 063's server and 048's percentiles and SLO**; the curve and overload numbers are MEASURED inputs from `runs/infer_bench/capacity/` (git-ignored, pinned in the script, labelled), the faults and the socket buffers run live on a tiny model"),
+    65: ("Half precision at inference", "what bf16 rounds (8 significant bits), RoPE frequencies rounded by a dtype move and what that does to an attention score and to Qwen3's perplexity (+0.27% against +0.20% fixed), why a bf16 cumulative sum can draw only 506 of 1,000 equal tokens (34% and 87% of the mass lost on random logits), time per token by events against tokens, and the half-precision correctness criterion: the engine's logit error against float32 held to twice the plain model's",
+         "qwenmoe/model/positional.py, qwenmoe/model/generate.py, qwenmoe/infer/smoke.py",
+         "**Reuses 058's inverse-CDF sampling, 061's bf16 variant and 060's oracle**; the Qwen3 perplexities are MEASURED inputs (git-ignored, pinned in the script), everything else runs live on the CPU"),
 }
 
 
@@ -389,6 +394,7 @@ REFS: dict[str, tuple[str, str]] = {
     "MOEINF": ("qwenmoe/infer/moe_stats.py", r"^class RoutingRecorder"),
     "SERVE": ("qwenmoe/infer/server.py", r"^class InferenceServer"),
     "CAP": ("qwenmoe/infer/capacity.py", r"^def plan"),
+    "HALF": ("qwenmoe/infer/smoke.py", r"^def run_smoke"),
 }
 ROOT = HERE.parent.parent
 
@@ -509,6 +515,7 @@ STEPS: dict[str, str] = {
     "MOEINF": r"^## Part 1 — How many experts does a batch touch",
     "SERVE": r"^## Part 1 — A histogram stores counts per bucket",
     "CAP": r"^## Part 1 — The sustainable rate of one replica",
+    "HALF": r"^## Part 1 — A bf16 number keeps 8 significant bits",
 }
 
 
@@ -564,7 +571,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-064): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving, the HTTP serving surface, capacity planning and fault handling", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-065): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving, the HTTP serving surface, capacity planning and fault handling, half precision", "#fecdd3", "#be123c"),
 ]
 
 

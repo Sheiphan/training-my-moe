@@ -34,6 +34,7 @@ import threading
 import time
 from pathlib import Path
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.config import ServeConfig
 from qwenmoe.infer.bench import SLO
 from qwenmoe.infer.engine import Engine
@@ -65,7 +66,7 @@ class ServerProc:
 
     def __init__(self, args, max_queue: int, extra: list[str] | None = None):
         self.port = free_port()
-        cmd = [sys.executable, str(HERE / "serve.py"), "--checkpoint", str(args.checkpoint), "--device", args.device, "--port", str(self.port),
+        cmd = [sys.executable, str(HERE / "serve.py"), "--checkpoint", str(args.checkpoint), "--device", args.device, "--dtype", args.dtype, "--port", str(self.port),
                "--max-num-seqs", str(args.max_num_seqs), "--num-blocks", str(args.num_blocks), "--max-num-batched-tokens", str(args.max_num_batched_tokens),
                "--max-queue", str(max_queue), "--request-timeout-s", str(args.request_timeout_s), *args.serve_args, *(extra or [])]
         self.cmd = cmd
@@ -127,7 +128,7 @@ def load_tokenizer_and_prompts(args, n: int, seed: int) -> tuple[list[dict], obj
 
 
 def env_info(args) -> dict:
-    return {"model": str(args.checkpoint), "environment": describe_environment(select_device(args.device)),
+    return {"model": str(args.checkpoint), "environment": describe_environment(select_device(args.device)), "dtype": args.dtype,
             "engine": {"max_num_seqs": args.max_num_seqs, "num_blocks": args.num_blocks, "max_num_batched_tokens": args.max_num_batched_tokens,
                        "block_size": 16, "request_timeout_s": args.request_timeout_s},
             "serve_args": args.serve_args, "mix": {"mean_prompt_tokens": args.prompt_len, "mean_output_tokens": args.output_len},
@@ -205,7 +206,7 @@ def faults(args) -> dict:
     device = select_device(args.device)
     model = QwenMoEModel(ck["model_config"])
     model.load_state_dict(ck["model_state_dict"])
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
     from qwenmoe.config import EngineConfig
     base = dict(block_size=16, num_blocks=args.num_blocks, max_num_seqs=args.max_num_seqs, max_num_batched_tokens=args.max_num_batched_tokens)
@@ -337,6 +338,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("scenario", choices=["sweep", "overload", "faults"])
     p.add_argument("--checkpoint", type=Path, required=True)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--prompt-len", type=int, default=64)
     p.add_argument("--output-len", type=int, default=48)
     p.add_argument("--rates", type=float, nargs="+", default=[1.2, 2.4, 3.6, 4.8, 6.0])

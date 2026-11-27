@@ -33,6 +33,7 @@ from pathlib import Path
 
 import torch
 
+from qwenmoe.infer.precision import BYTES_PER_ELEMENT, DTYPES, add_dtype_flag, to_inference
 from qwenmoe.infer import budget
 from qwenmoe.infer.batch import generate_batch
 from qwenmoe.infer.hardware import _sync, describe_environment
@@ -117,15 +118,15 @@ def step_table(model, tok, device, batch_sizes, block_size, prompt_len, new_toke
     return rows
 
 
-def micro_table(n_kv_heads, head_dim, device, batch, lengths, block_size, iters, reps) -> list[dict]:
+def micro_table(n_kv_heads, head_dim, device, batch, lengths, block_size, iters, reps, dtype=torch.float32) -> list[dict]:
     """One layer, one decode token appended to a cache that already holds T tokens."""
     rows = []
     for T in lengths:
         g = torch.Generator().manual_seed(T)
-        k0 = torch.randn(batch, n_kv_heads, T, head_dim, generator=g).to(device)
-        v0 = torch.randn(batch, n_kv_heads, T, head_dim, generator=g).to(device)
-        k1 = torch.randn(batch, n_kv_heads, 1, head_dim, generator=g).to(device)
-        v1 = torch.randn(batch, n_kv_heads, 1, head_dim, generator=g).to(device)
+        k0 = torch.randn(batch, n_kv_heads, T, head_dim, generator=g).to(device, dtype)
+        v0 = torch.randn(batch, n_kv_heads, T, head_dim, generator=g).to(device, dtype)
+        k1 = torch.randn(batch, n_kv_heads, 1, head_dim, generator=g).to(device, dtype)
+        v1 = torch.randn(batch, n_kv_heads, 1, head_dim, generator=g).to(device, dtype)
 
         flat = LayerKVCache()
         flat.k, flat.v = k0, v0
@@ -136,7 +137,7 @@ def micro_table(n_kv_heads, head_dim, device, batch, lengths, block_size, iters,
 
         pool = BlockPool(batch * (-(-(T + 1) // block_size)), block_size)
         pb = PagedBatch(pool, batch, 1, torch.device(device))
-        paged = PagedLayerKVCache(pb, n_kv_heads, head_dim, torch.float32)
+        paged = PagedLayerKVCache(pb, n_kv_heads, head_dim, dtype)
         pb.begin_step(T)
         paged.append(k0, v0)
 
@@ -180,6 +181,7 @@ def main() -> None:
     p.add_argument("--checkpoint", type=Path, default=None)
     p.add_argument("--hf-dir", type=Path, default=None)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--sequences", type=int, default=64)
     p.add_argument("--prompt", type=int, nargs=2, default=[32, 128])
     p.add_argument("--out-len", type=int, nargs=2, default=[16, 128], dest="out_range")
@@ -210,13 +212,13 @@ def main() -> None:
         model.load_state_dict(ck["model_state_dict"])
         tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
         label = str(args.checkpoint)
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     cfg = model.config
     result = {"model": label, "environment": describe_environment(device), "dtype": str(next(model.parameters()).dtype)}
 
     if "memory" not in args.skip:
         lengths = snapshot_lengths(args.sequences, tuple(args.prompt), tuple(args.out_range), args.seed)
-        result["memory"] = memory_table(cfg, lengths, args.block_sizes, 4)
+        result["memory"] = memory_table(cfg, lengths, args.block_sizes, BYTES_PER_ELEMENT[args.dtype])
         result["memory"]["lengths"] = lengths
         m = result["memory"]
         print(f"memory: {len(lengths)} sequences, lengths {min(lengths)}..{max(lengths)} (mean {statistics.mean(lengths):.1f}), "
@@ -228,7 +230,7 @@ def main() -> None:
     if "micro" not in args.skip:
         kvh = getattr(cfg, "n_kv_heads")
         result["micro"] = micro_table(kvh, cfg.d_model // cfg.n_heads, device, args.micro_batch, args.micro_lengths,
-                                      args.step_block_size, 20, args.reps)
+                                      args.step_block_size, 20, args.reps, DTYPES[args.dtype])
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2) + "\n")

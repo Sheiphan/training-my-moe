@@ -167,7 +167,7 @@ there is one, belongs to the MoE gather path (task 17) and has to keep greedy ou
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:90`](../../../scripts/profile_decode.py#L90) |
+| Decode profile: 60 host syncs per step | [049 · Part 1 — A host-device sync, and where the model ...](049-where-the-decode-step-goes.md#part-1--a-host-device-sync-and-where-the-model-makes-them-counted) | [journal 049](../../../journey_of_a_model/inference-engineering/049-where-the-decode-step-goes.md) | [`scripts/profile_decode.py:95`](../../../scripts/profile_decode.py#L95) |
 
 **Verified by:** [`verify_049_where_the_decode_step_goes.py`](verify_049_where_the_decode_step_goes.py) (`uv run python docs/math/inference-engineering/verify_049_where_the_decode_step_goes.py`); latest results in [verify-status.md](../verify-status.md).
 
@@ -175,7 +175,7 @@ there is one, belongs to the MoE gather path (task 17) and has to keep greedy ou
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

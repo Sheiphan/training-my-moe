@@ -364,7 +364,7 @@ if bias is None and document_mask is None and kv_len == seq_len:
 ```
 
 With `rope`, `bias` is `None` ([004 §Step 4·RoPE](../qwen-moe-from-scratch/004-attention-gqa.md),
-[positional.py:64-65](../../../qwenmoe/model/positional.py#L64)); with an
+[positional.py:89-90](../../../qwenmoe/model/positional.py#L89)); with an
 *empty*-cache prefill, `kv_len == seq_len` ($3 == 3$). Both conditions
 hold, so `forward` takes the `is_causal=True` branch — **the same one it
 would take with no cache passed at all.** Passing a cache does not, by
@@ -559,7 +559,7 @@ regardless of what the mask values turn out to be.
 
 ### 4.5 Scores, softmax, weighted sum — digit by digit (head 0)
 
-[`attention.py:238-237`](../../../qwenmoe/model/attention.py#L238):
+[`attention.py:238`](../../../qwenmoe/model/attention.py#L238):
 `F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask,
 enable_gqa=True)`. The fused kernel computes exactly
 $\operatorname{softmax}(qk^\top/\sqrt{d_k} + \text{mask})\,v$ — derived in
@@ -679,16 +679,16 @@ Part 7 shows this holds at the whole-model level too.
 
 ### 4.8 Aside: NoPE and ALiBi need less, or different, cache bookkeeping
 
-- **NoPE** ([positional.py:79-96](../../../qwenmoe/model/positional.py#L79)):
+- **NoPE** ([positional.py:104-121](../../../qwenmoe/model/positional.py#L104)):
   `apply_to_qk` is the identity, so the cached $k$ never needed rotating in
   the first place — an incremental step is even simpler (project, append,
   mask, done), and `bias` stays `None` so §4.4's mask is the *only* reason
   the fast path is skipped.
-- **ALiBi** ([positional.py:99-150](../../../qwenmoe/model/positional.py#L99),
+- **ALiBi** ([positional.py:124-178](../../../qwenmoe/model/positional.py#L124),
   [004 §Step 8](../qwen-moe-from-scratch/004-attention-gqa.md), [021 §Part 6](021-fused-attention-sdpa.md)):
   needs the bias for the same non-square case, via
   `attention_bias_positions(q_positions, k_positions)`
-  ([positional.py:119-143](../../../qwenmoe/model/positional.py#L119)) —
+  ([positional.py:147-171](../../../qwenmoe/model/positional.py#L147)) —
   entry $[h,i,j] = (\text{k\_pos}_j - \text{q\_pos}_i)\cdot\text{slope}_h$.
   On our incremental step (`q_positions=[3]`, `k_positions=[0,1,2,3]`,
   $H{=}2$ slopes $0.0625$, $0.00390625$ from [004 §Step 8](../qwen-moe-from-scratch/004-attention-gqa.md)):
@@ -920,7 +920,7 @@ flowchart TD
     CAT --> LOOP
 ```
 
-[`generate.py:195-208`](../../../qwenmoe/model/generate.py#L224):
+[`generate.py:196-209`](../../../qwenmoe/model/generate.py#L225):
 
 ```python
 caches = build_kv_cache(model) if use_kv_cache else None
@@ -1144,7 +1144,7 @@ running example (or add a token 4), rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

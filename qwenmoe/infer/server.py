@@ -82,14 +82,15 @@ COMPLETIONS_SUBSET = {
         "top_p": "number in (0, 1]", "seed": "integer: a private random stream for this request",
         "stop": "a string or a list of up to 4 strings",
         "stream": "boolean, default false",
+        "stream_options": "{include_usage: boolean}: a streamed response then ends with one chunk carrying `usage` and an empty `choices`",
     },
     "extensions": {"top_k": "integer >= 1", "min_p": "number in (0, 1]", "repetition_penalty": "number > 0"},
-    "ignored": ["model (echoed back, not checked)", "user", "stream_options"],
+    "ignored": ["model (echoed back, not checked)", "user"],
     "rejected_with_400": ["n != 1", "best_of", "logprobs", "echo: true", "suffix", "presence_penalty != 0", "frequency_penalty != 0",
                           "logit_bias", "any other field"],
 }
-_IGNORED = {"model", "user", "stream_options"}
-_ACCEPTED = {"prompt", "n", "max_tokens", "temperature", "top_p", "seed", "stop", "stream", "top_k", "min_p", "repetition_penalty"}
+_IGNORED = {"model", "user"}
+_ACCEPTED = {"prompt", "n", "max_tokens", "temperature", "top_p", "seed", "stop", "stream", "stream_options", "top_k", "min_p", "repetition_penalty"}
 _FINISH = {"length": "length", "context": "length", "stop": "stop", "timeout": "timeout", "cancelled": "cancelled"}
 _OUTCOME = {"length": "completed", "context": "completed", "stop": "completed", "timeout": "timeout", "cancelled": "cancelled"}
 
@@ -456,6 +457,19 @@ def parse_completion_request(body, tokenizer, vocab_size: int | None) -> tuple[l
     return ids, params, stream
 
 
+def include_usage(body: dict) -> bool:
+    """`stream_options.include_usage` of a request that already parsed (journal 065). Absent or false: the stream is unchanged."""
+    opts = body.get("stream_options")
+    if opts is None:
+        return False
+    if not isinstance(opts, dict):
+        raise BadRequest("stream_options must be an object", "stream_options")
+    want = opts.get("include_usage", False)
+    if not isinstance(want, bool):
+        raise BadRequest("stream_options.include_usage must be true or false", "stream_options")
+    return want
+
+
 # ---- HTTP -------------------------------------------------------------------------------------------------------------
 
 def _make_handler(app: InferenceServer):
@@ -563,6 +577,7 @@ def _make_handler(app: InferenceServer):
                 except ValueError as exc:
                     raise BadRequest(f"the body is not valid JSON: {exc}") from exc
                 ids, params, stream = parse_completion_request(body, app.tokenizer, app.vocab_size)
+                usage = include_usage(body)
             except BadRequest as exc:
                 return self._error(exc.status, exc.message, exc.param)
             status, payload = app.submit(ids, params)
@@ -579,7 +594,7 @@ def _make_handler(app: InferenceServer):
             finished = False
             try:
                 if stream:
-                    finished = self._stream(cid, created, q)
+                    finished = self._stream(cid, created, q, len(ids) if usage else None)
                 else:
                     finished = self._complete(cid, created, q, len(ids))
             except (ClientGone, OSError):                         # BrokenPipe, ConnectionReset, a write timeout
@@ -615,7 +630,7 @@ def _make_handler(app: InferenceServer):
                    "choices": [{"index": 0, "text": text, "finish_reason": finish}]}
             return b"data: " + json.dumps(obj).encode() + b"\n\n"
 
-        def _stream(self, cid: str, created: int, q: queue.Queue) -> bool:
+        def _stream(self, cid: str, created: int, q: queue.Queue, usage_prompt_tokens: int | None = None) -> bool:
             self._count(200)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -625,12 +640,18 @@ def _make_handler(app: InferenceServer):
             self.end_headers()
             self.close_connection = True                          # the end of an SSE body is the end of the connection
             self.wfile.flush()
+            n_out = 0
             try:
                 for ev in self._events(q):
+                    n_out += ev.token_id is not None
                     if ev.finished:
                         self.wfile.write(self._chunk(cid, created, ev.text, _FINISH.get(ev.reason, ev.reason)))
                     elif ev.text:                                 # an event whose text is held back (stop-string prefix) has nothing to show
                         self.wfile.write(self._chunk(cid, created, ev.text, None))
+                if usage_prompt_tokens is not None:               # tokens, which the text events above do not count one for one
+                    self.wfile.write(b"data: " + json.dumps({
+                        "id": cid, "object": "text_completion", "created": created, "model": app.model_name, "choices": [],
+                        "usage": {"prompt_tokens": usage_prompt_tokens, "completion_tokens": n_out, "total_tokens": usage_prompt_tokens + n_out}}).encode() + b"\n\n")
                 self.wfile.write(b"data: [DONE]\n\n")
                 return True
             except RuntimeError as exc:                           # the engine died mid-stream

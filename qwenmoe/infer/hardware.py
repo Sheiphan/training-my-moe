@@ -116,6 +116,9 @@ def describe_environment(device: str) -> dict:
     }
     if device.startswith("cuda"):
         info["gpu"] = torch.cuda.get_device_name(0)
+        info["gpu_count"] = torch.cuda.device_count()
+        info["gpu_memory_bytes"] = torch.cuda.get_device_properties(0).total_memory
+        info["cuda"] = torch.version.cuda
     return info
 
 

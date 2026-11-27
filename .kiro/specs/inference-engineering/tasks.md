@@ -88,6 +88,8 @@
 
 - [x] 5. Decode profile and the cost of each piece (laptop, then `[GPU]`)
   - **Status: laptop half done (journal 049); the `[GPU]` half is not attempted and stays open for the GPU session.**
+    Prepared (journal 065): CUDA device events and peak memory in `profile_decode.py`, untested on a GPU. **Not prepared:** the
+    `torch.compile` / CUDA graphs comparison below.
   - Profile one decode step with the PyTorch profiler at batch 1 on the laptop:
     per-op time for embedding, attention, router, expert dispatch, expert
     GEMMs, LM head, sampling. Reuse `scripts/` profiling conventions from
@@ -333,6 +335,8 @@
   - Journal: a comparison with the apples-to-oranges list stated first (model,
     dtype, kernels, hardware), what the production engines do that this one
     does not, and which of the gaps this repo could close.
+  - Prepared, not run (journal 065, 2026-11-27): the correctness check, replay client, session runner and launch scripts exist and our half was
+    rehearsed on MPS; no CUDA GPU, vLLM or SGLang has been used. The runbook is `docs/runbook-gpu-session.md`.
   - Syllabus weeks 9-10. _Requirements: 12, 11.4_
 
 - [ ] 20. Checkpoint - suite green; comparison entry reviewed for any number

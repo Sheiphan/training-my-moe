@@ -206,7 +206,7 @@ the same example under two settings, not two examples.
 
 ### Step 1 — Validate the arguments
 
-Code ([`generate.py:173-184`](../../../qwenmoe/model/generate.py#L202)):
+Code ([`generate.py:174-185`](../../../qwenmoe/model/generate.py#L203)):
 
 ```python
 if max_new_tokens < 0:                       raise ValueError(...)
@@ -228,7 +228,7 @@ input — these six, plus the empty-prompt check of Step 2.
 
 ### Step 2 — Encode the prompt
 
-Code ([`generate.py:186-188`](../../../qwenmoe/model/generate.py#L215)):
+Code ([`generate.py:187-189`](../../../qwenmoe/model/generate.py#L216)):
 
 ```python
 token_ids = tokenizer.encode(prompt)
@@ -246,7 +246,7 @@ An empty prompt raises here.
 
 ### Step 3 — Move the model to the device, switch to eval mode
 
-Code ([`generate.py:190-191`](../../../qwenmoe/model/generate.py#L219)):
+Code ([`generate.py:191-192`](../../../qwenmoe/model/generate.py#L220)):
 
 ```python
 model = model.to(device)
@@ -258,13 +258,13 @@ submodule out of "training" behaviour. In *this* model nothing is
 stochastic at inference anyway (no dropout), but calling `.eval()` is
 unconditionally correct and matches `Trainer.fit`'s own discipline. The
 whole function body is additionally wrapped in `@torch.no_grad()`
-([`generate.py:158`](../../../qwenmoe/model/generate.py#L158)) — no gradients
+([`generate.py:159`](../../../qwenmoe/model/generate.py#L159)) — no gradients
 are tracked, so the forward passes are cheaper and the model's
 `aux_loss` (which only matters for a training gradient) is inert.
 
 ### Step 4 — Build the `sequence` tensor
 
-Code ([`generate.py:222`](../../../qwenmoe/model/generate.py#L222)):
+Code ([`generate.py:223`](../../../qwenmoe/model/generate.py#L223)):
 
 ```python
 sequence = torch.tensor([token_ids], dtype=torch.long, device=device)
@@ -282,7 +282,7 @@ embedding table, not numbers to do arithmetic on.
 
 ### Step 5 — Read the context cap, maybe build caches
 
-Code ([`generate.py:194-195`](../../../qwenmoe/model/generate.py#L223)):
+Code ([`generate.py:195-196`](../../../qwenmoe/model/generate.py#L224)):
 
 ```python
 max_seq_len = model.config.max_seq_len          # = 6
@@ -294,7 +294,7 @@ Run A and Run B pass `use_kv_cache=False` (the default) so `caches` is
 
 ### Step 6 — The decode loop and its two stop conditions
 
-Code ([`generate.py:197-199`](../../../qwenmoe/model/generate.py#L226)):
+Code ([`generate.py:198-200`](../../../qwenmoe/model/generate.py#L227)):
 
 ```python
 for _ in range(max_new_tokens):              # at most 10 iterations
@@ -326,7 +326,7 @@ comparisons.
 
 ### Step 7 — The forward pass
 
-Code ([`generate.py:201-202`](../../../qwenmoe/model/generate.py#L230)):
+Code ([`generate.py:202-203`](../../../qwenmoe/model/generate.py#L231)):
 
 ```python
 if caches is None:
@@ -356,7 +356,7 @@ $$
 
 ### Step 8 — Keep only the last position
 
-Code ([`generate.py:240`](../../../qwenmoe/model/generate.py#L240), the first
+Code ([`generate.py:241`](../../../qwenmoe/model/generate.py#L241), the first
 argument to `_sample_next`):
 
 ```python
@@ -388,7 +388,7 @@ $$
 
 ## Part 3 — `_sample_next`: from a logit vector to one token id
 
-`_sample_next` ([`generate.py:99-131`](../../../qwenmoe/model/generate.py#L112))
+`_sample_next` ([`generate.py:99-132`](../../../qwenmoe/model/generate.py#L113))
 is a fixed pipeline. Its order is deliberate (Requirement 11.4):
 
 ```mermaid
@@ -425,7 +425,7 @@ shown on both runs; the four sampling stages are Run B.
 
 ### Step 9 — The repetition penalty
 
-Code ([`generate.py:119-120`](../../../qwenmoe/model/generate.py#L140), then
+Code ([`generate.py:120-121`](../../../qwenmoe/model/generate.py#L141), then
 [`73-96`](../../../qwenmoe/model/generate.py#L73)):
 
 ```python
@@ -495,7 +495,7 @@ tensor isn't mutated).
 
 ### Step 10 — The greedy branch (Run A): `temperature ≤ 0`
 
-Code ([`generate.py:121-122`](../../../qwenmoe/model/generate.py#L142)):
+Code ([`generate.py:122-123`](../../../qwenmoe/model/generate.py#L143)):
 
 ```python
 if temperature <= 0:
@@ -555,7 +555,7 @@ $$\operatorname{argmax}(z) = 4 \quad\Rightarrow\quad \text{token id } 4 = \text{
 
 ### Step 11 — Temperature scaling (Run B): `scaled = z / temperature`
 
-Code ([`generate.py:144`](../../../qwenmoe/model/generate.py#L144)):
+Code ([`generate.py:145`](../../../qwenmoe/model/generate.py#L145)):
 
 ```python
 scaled_logits = next_logits / temperature
@@ -588,7 +588,7 @@ constant.
 
 ### Step 12 — `filter_top_k`, $k = 4$
 
-Code ([`generate.py:124-125`](../../../qwenmoe/model/generate.py#L145), then
+Code ([`generate.py:125-126`](../../../qwenmoe/model/generate.py#L146), then
 [`19-30`](../../../qwenmoe/model/generate.py#L19)):
 
 ```python
@@ -639,7 +639,7 @@ Survivors: $\{\,\text{`·'},\ \text{`B'},\ \text{`C'},\ \text{`D'}\,\}$
 
 ### Step 13 — `filter_top_p`, $p = 0.9$
 
-Code ([`generate.py:126-127`](../../../qwenmoe/model/generate.py#L147), then
+Code ([`generate.py:127-128`](../../../qwenmoe/model/generate.py#L148), then
 [`33-50`](../../../qwenmoe/model/generate.py#L33)):
 
 ```python
@@ -735,7 +735,7 @@ stopped one token sooner.
 
 ### Step 14 — `filter_min_p`, $\text{min\_p} = 0.05$
 
-Code ([`generate.py:128-129`](../../../qwenmoe/model/generate.py#L149), then
+Code ([`generate.py:129-130`](../../../qwenmoe/model/generate.py#L150), then
 [`53-70`](../../../qwenmoe/model/generate.py#L53)):
 
 ```python
@@ -790,7 +790,7 @@ Survivors: ids $\{0, 2, 3, 4\}$ — here identical to top-$k$'s result. Note
 The three filters above were shown standalone. `_sample_next` applies them
 **in sequence**, each on the previous survivors, and — crucially — after
 the repetition penalty. Run B, step 1, exactly as
-[`generate.py:119-130`](../../../qwenmoe/model/generate.py#L140) runs it:
+[`generate.py:120-131`](../../../qwenmoe/model/generate.py#L141) runs it:
 
 | stage | vector (id 0 … id 5) | survivors |
 |---|---|---|
@@ -812,7 +812,7 @@ output genuinely depends on what ran before it.** (min-$p$ then finds all
 4 survivors above its $0.05\cdot P_{\max}$ line, so it removes nothing.)
 
 **Softmax over the survivors**
-([`generate.py:151`](../../../qwenmoe/model/generate.py#L151)):
+([`generate.py:152`](../../../qwenmoe/model/generate.py#L152)):
 `probs = F.softmax(scaled_logits, dim=-1)` on
 $[1.481912,\ -\infty,\ 1.249573,\ 1.971976,\ 2.656837,\ -\infty]$.
 Subtract the max ($2.656837$):
@@ -830,7 +830,7 @@ cannot be sampled.
 
 ### Step 16 — `torch.multinomial(probs, num_samples=1)`
 
-Code ([`generate.py:155`](../../../qwenmoe/model/generate.py#L155)):
+Code ([`generate.py:156`](../../../qwenmoe/model/generate.py#L156)):
 
 ```python
 return torch.multinomial(probs, num_samples=1)
@@ -875,7 +875,7 @@ returns the same id 4 under seed 0.
 
 ### Step 17 — Append
 
-Code ([`generate.py:243`](../../../qwenmoe/model/generate.py#L243)):
+Code ([`generate.py:244`](../../../qwenmoe/model/generate.py#L244)):
 
 ```python
 sequence = torch.cat([sequence, next_token], dim=1)
@@ -914,7 +914,7 @@ checks `6 >= max_seq_len` (6): **true**, `break`. Iterations 4–10 of the
 
 ### Step 18 — Decode
 
-Code ([`generate.py:245`](../../../qwenmoe/model/generate.py#L245)):
+Code ([`generate.py:246`](../../../qwenmoe/model/generate.py#L246)):
 
 ```python
 return tokenizer.decode(sequence[0].tolist())
@@ -956,7 +956,7 @@ deterministic *given* the seed); the verify script checks that too.
 ## Part 5 — The KV-cache path (the optimised path), and that it agrees
 
 `generate(use_kv_cache=True)`
-([`generate.py:195`, `203-208`](../../../qwenmoe/model/generate.py#L232)) is
+([`generate.py:196`, `203-208`](../../../qwenmoe/model/generate.py#L233)) is
 the optimised sibling of the plain loop. Full derivation of *what* a KV
 cache is and *why* it changes the asymptotics:
 [journal 029](../../../journey_of_a_model/moe-modernization/029-kv-cache.md). Here we only need:
@@ -1257,7 +1257,7 @@ If you change the running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| generate(): decode loop | [011 · Part 2 — generate, one line at a time](011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:173`](../../../qwenmoe/model/generate.py#L173) |
+| generate(): decode loop | [011 · Part 2 — generate, one line at a time](011-inference-generation.md#part-2--generate-one-line-at-a-time) | [journal 011](../../../journey_of_a_model/qwen-moe-from-scratch/011-inference-generation.md) | [`qwenmoe/model/generate.py:174`](../../../qwenmoe/model/generate.py#L174) |
 
 **Verified by:** [`verify_011_inference_generation.py`](verify_011_inference_generation.py) (`uv run python docs/math/qwen-moe-from-scratch/verify_011_inference_generation.py`); latest results in [verify-status.md](../verify-status.md).
 
@@ -1265,7 +1265,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

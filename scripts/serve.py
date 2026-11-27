@@ -23,6 +23,7 @@ import sys
 import threading
 from pathlib import Path
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.config import EngineConfig, ServeConfig
 from qwenmoe.infer.engine import Engine
 from qwenmoe.infer.server import InferenceServer
@@ -41,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hf-dir", type=Path, default=None)
     p.add_argument("--max-seq-len", type=int, default=4096, help="context cap for --hf-dir (the pool must hold one full sequence)")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--model-name", default=None, help="the `model` field of responses (default: the checkpoint or folder name)")
     p.add_argument("--warmup-prompt", default="the quick brown fox")
     d = ServeConfig()
@@ -82,7 +84,7 @@ def engine_factory(args: argparse.Namespace, config: EngineConfig):
             model = QwenMoEModel(ck["model_config"])
             model.load_state_dict(ck["model_state_dict"])
             tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
-        return Engine.from_model(model.to(device).eval(), config, tokenizer=tok)
+        return Engine.from_model(to_inference(model, device, args.dtype), config, tokenizer=tok)
     return build
 
 

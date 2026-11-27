@@ -36,6 +36,7 @@ import threading
 import time
 from pathlib import Path
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.config import ServeConfig
 from qwenmoe.infer.bench import MonotonicClock, RequestRecord, percentile, summarize
 from qwenmoe.infer.engine import Engine
@@ -140,6 +141,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--stream", action="store_true")
     p.add_argument("--checkpoint", type=Path, default=None)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--concurrency", type=int, nargs="+", default=[1, 4])
     p.add_argument("--n-requests", type=int, default=24)
     p.add_argument("--warmup-requests", type=int, default=4)
@@ -165,10 +167,10 @@ def main(argv: list[str] | None = None) -> None:
     ck = load_checkpoint(args.checkpoint)
     model = QwenMoEModel(ck["model_config"])
     model.load_state_dict(ck["model_state_dict"])
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
     config = engine_config(args)
-    result: dict = {"model": str(args.checkpoint), "environment": describe_environment(device), "engine_config": dataclasses.asdict(config),
+    result: dict = {"model": str(args.checkpoint), "environment": describe_environment(device), "dtype": args.dtype, "engine_config": dataclasses.asdict(config),
                     "max_seq_len": model.config.max_seq_len, "prompt_len": args.prompt_len, "output_len": args.output_len,
                     "n_requests": args.n_requests, "warmup_requests": args.warmup_requests, "rows": []}
     tmp = Path(tempfile.mkdtemp(prefix="bench_server_"))

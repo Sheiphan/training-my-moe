@@ -20,7 +20,28 @@ def _rotate_half(x: torch.Tensor) -> torch.Tensor:
     return torch.cat((-x2, x1), dim=-1)
 
 
-class RotaryEmbedding(nn.Module):
+class _Float32Buffers(nn.Module):
+    """A module whose position buffers stay float32 when the model is converted to half precision.
+
+    `model.to(torch.bfloat16)` casts every floating buffer, and a constant rounded to bf16 (8 significand bits) is off by up to
+    0.4%. For RoPE that means attention uses frequencies slightly different from the ones the weights were trained with (the
+    angle error between a query and a key grows with their distance); ALiBi's slopes are altered the same way. Measured on
+    Qwen3-1.7B the effect on perplexity is small (journal 065), but it is not the model's arithmetic, and the weights are what half
+    precision is meant to shrink. The value is recomputed from its formula: casting the rounded buffer back would keep the error."""
+
+    def _fresh_buffers(self) -> dict[str, torch.Tensor]:
+        raise NotImplementedError
+
+    def _apply(self, fn, recurse=True):
+        super()._apply(fn, recurse)
+        for name, fresh in self._fresh_buffers().items():
+            current = getattr(self, name)
+            if current.dtype in (torch.bfloat16, torch.float16):
+                setattr(self, name, fresh.to(current.device))
+        return self
+
+
+class RotaryEmbedding(_Float32Buffers):
     """RoPE (Su et al. 2021 / RoFormer) via the "rotate-half" formulation
     used by Llama/Qwen-style models (Requirement 1.3)."""
 
@@ -28,8 +49,12 @@ class RotaryEmbedding(nn.Module):
         super().__init__()
         if head_dim % 2 != 0:
             raise ValueError(f"head_dim must be even for RoPE, got {head_dim}")
-        inv_freq = 1.0 / (theta ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
-        self.register_buffer("inv_freq", inv_freq, persistent=False)
+        self.head_dim, self.theta = head_dim, theta
+        self.register_buffer("inv_freq", self._fresh_buffers()["inv_freq"], persistent=False)
+
+    def _fresh_buffers(self) -> dict[str, torch.Tensor]:
+        exponent = torch.arange(0, self.head_dim, 2, dtype=torch.float32, device="cpu") / self.head_dim
+        return {"inv_freq": 1.0 / (self.theta ** exponent)}
 
     def _angles(self, positions: torch.Tensor) -> torch.Tensor:
         """(seq_len, head_dim) rotation angles -- shared by `apply_to_qk`
@@ -96,14 +121,17 @@ class NoPositional(nn.Module):
         return None
 
 
-class AlibiBias(nn.Module):
+class AlibiBias(_Float32Buffers):
     """ALiBi (Press et al. 2021): a fixed linear-slope bias added to raw
     attention scores instead of rotating q/k (Requirement 12.1)."""
 
     def __init__(self, n_heads: int):
         super().__init__()
-        slopes = torch.tensor(_alibi_slopes(n_heads), dtype=torch.float32)
-        self.register_buffer("slopes", slopes, persistent=False)
+        self.n_heads = n_heads
+        self.register_buffer("slopes", self._fresh_buffers()["slopes"], persistent=False)
+
+    def _fresh_buffers(self) -> dict[str, torch.Tensor]:
+        return {"slopes": torch.tensor(_alibi_slopes(self.n_heads), dtype=torch.float32, device="cpu")}
 
     def apply_to_qk(
         self, q: torch.Tensor, k: torch.Tensor, positions: torch.Tensor

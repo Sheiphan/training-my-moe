@@ -31,6 +31,7 @@ import json
 import sys
 from pathlib import Path
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.config import EngineConfig
 from qwenmoe.infer.backends import GenerateBackend
 from qwenmoe.infer.bench import SLO, MonotonicClock, run_workload, summarize
@@ -83,6 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hf-dir", type=Path, default=None)
     p.add_argument("--max-seq-len", type=int, default=4096, help="context cap for --hf-dir (the pool must hold one full sequence)")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--workload", choices=["task3", "mixed", "shared"], default="task3")
     p.add_argument("--shared-frac", type=float, default=0.0, help="share of requests that start with the common prefix (workload shared)")
     p.add_argument("--shared-len", type=int, default=160, help="length of the common prefix in tokens")
@@ -128,7 +130,7 @@ def main(argv: list[str] | None = None) -> None:
         model.load_state_dict(ck["model_state_dict"])
         tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
         label = str(args.checkpoint)
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     config = engine_config(args)
     corpus_ids = tok.encode(CORPUS.read_text(errors="ignore")[:300_000])
     prompt_len, output_len = workload_shape(args.workload)

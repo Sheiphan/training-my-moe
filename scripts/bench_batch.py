@@ -26,6 +26,7 @@ from pathlib import Path
 
 import torch
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.infer.batch import generate_batch
 from qwenmoe.infer.hardware import _sync, describe_environment
 from qwenmoe.model.generate import generate
@@ -63,6 +64,7 @@ def main() -> None:
     p.add_argument("--checkpoint", type=Path, default=None)
     p.add_argument("--hf-dir", type=Path, default=None)
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32])
     p.add_argument("--new-tokens", type=int, default=32)
     p.add_argument("--equal-len", type=int, default=64)
@@ -88,7 +90,7 @@ def main() -> None:
         model.load_state_dict(ck["model_state_dict"])
         tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
         label = str(args.checkpoint)
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     max_len = max(args.equal_len, args.ragged[1])
     corpus = tok.encode(CORPUS.read_text(errors="ignore")[:300_000])
     rng = random.Random(args.seed)

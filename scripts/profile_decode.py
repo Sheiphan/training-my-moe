@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Where does one decode step's time go? (inference spec task 5, laptop half.)
+"""Where does one decode step's time go? (inference spec task 5: the laptop half, and on CUDA the `[GPU]` half's measurements.)
 
 Profiles single-sequence cached decode, exactly the loop `generate(use_kv_cache=True)`
 runs: prefill a prompt, then repeatedly feed one token. Three measurements, each
@@ -15,7 +15,10 @@ with a stated limit:
 2. **Operator counts (torch.profiler, CPU activity).** How many operators the host
    issues per step, how many are host-device syncs (`aten::item`, `aten::_local_scalar_dense`),
    and the top operators by CPU time. On MPS the profiler sees the host side only:
-   it does not report GPU kernel durations.
+   it does not report GPU kernel durations. **On CUDA** the same pass also records the
+   device's events (`gpu_profile.py`): the GPU's busy time and its share of the step,
+   kernels and memory copies per step, the top kernels, and peak GPU memory. That path
+   has not yet run on a GPU (journal 065).
 3. **Per-operator host cost.** The time to *enqueue* a trivial op without waiting, and
    to enqueue-and-wait. Multiplied by the step's operator count this estimates how long
    the host needs just to issue the step: an **estimate**, labelled so.
@@ -36,7 +39,9 @@ import torch
 from torch.profiler import ProfilerActivity, profile
 
 import qwenmoe.model.moe as moe_mod
+from qwenmoe.infer.gpu_profile import summarize_device_events
 from qwenmoe.infer.hardware import _sync, describe_environment
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.model.kv_cache import build_kv_cache
 from qwenmoe.model.transformer import QwenMoEModel
 from qwenmoe.tokenizer.base import build_tokenizer_from_meta
@@ -140,8 +145,9 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--checkpoint", type=Path, default=None, help="one of our own checkpoints")
     p.add_argument("--hf-dir", type=Path, default=None,
-                   help="a downloaded dense Qwen3 folder instead (needs `--group realmodel`); runs in fp32")
+                   help="a downloaded dense Qwen3 folder instead (needs `--group realmodel`)")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--prompt-len", type=int, default=64)
     p.add_argument("--steps", type=int, default=32)
     p.add_argument("--repeats", type=int, default=5, help="independent prefill+decode runs per measurement")
@@ -162,7 +168,7 @@ def main() -> None:
         model.load_state_dict(ck["model_state_dict"])
         tok = build_tokenizer_from_meta(ck["tokenizer_meta"])
     device = select_device(args.device)
-    model = model.to(device).eval()
+    model = to_inference(model, device, args.dtype)
     ids = tok.encode(CORPUS.read_text(errors="ignore")[:20000])[: args.prompt_len]
     assert len(ids) == args.prompt_len
     cfg = ck["model_config"]
@@ -175,18 +181,24 @@ def main() -> None:
     }
     skip = 2  # drop the first steps of a run (allocator / first-use effects)
 
+    cuda = device == "cuda"
     with torch.no_grad():
         # ---- 0. warm up everything once
         c, f = prefill(model, ids, device)
         decode_steps(model, c, f, args.prompt_len, 8, device)
 
         # ---- 1a. the un-hooked step: what a step really costs
+        if cuda:
+            torch.cuda.reset_peak_memory_stats()
         plain = []
         for _ in range(args.repeats):
             c, f = prefill(model, ids, device)
             plain += decode_steps(model, c, f, args.prompt_len, args.steps, device)[skip:]
         result["step_unhooked_s"] = {"mean": statistics.mean(plain), "p50": statistics.median(plain),
                                      "min": min(plain), "n": len(plain)}
+        if cuda:
+            result["cuda_memory"] = {"peak_allocated_bytes": torch.cuda.max_memory_allocated(), "peak_reserved_bytes": torch.cuda.max_memory_reserved(),
+                                     "over": "model, one request's KV cache and the decode steps"}
 
         # ---- 1b. enqueue-only: host time to *issue* a step, then wait afterwards
         enq = []
@@ -256,7 +268,8 @@ def main() -> None:
         decode_steps(model, c, f, args.prompt_len, 3, device)
         nsteps = 10
         t_prof0 = time.perf_counter()
-        with profile(activities=[ProfilerActivity.CPU]) as prof:
+        activities = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if cuda else [])
+        with profile(activities=activities) as prof:
             decode_steps(model, c, f, args.prompt_len + 3, nsteps, device)
         profiled_step_s = (time.perf_counter() - t_prof0) / nsteps
         events = [e for e in prof.events() if e.name.startswith("aten::")]
@@ -281,6 +294,12 @@ def main() -> None:
             "top_by_self_cpu": [{"op": n, "calls_per_step": v[0] / nsteps, "self_cpu_s_per_step": v[1] / nsteps}
                                 for n, v in top],
         }
+
+        if cuda:
+            gpu = summarize_device_events(prof.events(), nsteps, profiled_step_s)
+            if gpu["available"]:                       # against the plain step too: the profiled one is slowed by the profiler (an estimate)
+                gpu["gpu_busy_fraction_of_plain_step_estimate"] = gpu["gpu_busy_s_per_step"] / result["step_unhooked_s"]["p50"]
+            result["gpu"] = gpu
 
         # ---- 3. host cost of one trivial operator
         result["per_op_host_cost"] = per_op_host_cost(device)

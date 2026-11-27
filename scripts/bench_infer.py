@@ -31,6 +31,7 @@ from pathlib import Path
 
 import torch
 
+from qwenmoe.infer.precision import add_dtype_flag, to_inference
 from qwenmoe.infer.backends import GenerateBackend
 from qwenmoe.infer.bench import SLO, MonotonicClock, run_workload, summarize, write_jsonl
 from qwenmoe.infer.hardware import describe_environment
@@ -70,6 +71,7 @@ def main() -> None:
     p.add_argument("--no-per-token-timing", action="store_true",
                    help="skip the per-token forward hook (only the total time is then known)")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
+    add_dtype_flag(p)
     p.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS, help="text the prompts are cut from")
     p.add_argument("--corpus-chars", type=int, default=300_000)
     p.add_argument("--slo-ttft", type=float, default=None, help="seconds; with --slo-tpot, reports goodput")
@@ -104,6 +106,7 @@ def main() -> None:
         model.load_state_dict(checkpoint["model_state_dict"])
         tokenizer = build_tokenizer_from_meta(checkpoint["tokenizer_meta"])
     device = select_device(args.device)
+    model = to_inference(model, device, args.dtype)
 
     text = args.corpus.read_text(errors="ignore")[: args.corpus_chars]
     corpus_ids = tokenizer.encode(text)
@@ -122,6 +125,7 @@ def main() -> None:
 
     header = {
         "environment": describe_environment(device),
+        "dtype": args.dtype,
         "python": platform.python_version(),
         "git_commit": _git_commit(),
         "checkpoint": str(args.checkpoint) if args.checkpoint else checkpoint["hf_dir"],

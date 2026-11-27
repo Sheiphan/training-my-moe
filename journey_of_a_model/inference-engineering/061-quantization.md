@@ -89,6 +89,8 @@ The same protocol, 8,160 tokens of web text (not known to be held out; the compa
 | int4, g32 / g128 / per-channel | 2,212.9 / 2,132.3 / 2,106.8 MB | **+15.4% / +22.0% / +72.9%** | 0.778 / 0.739 / 0.611 | 0 / 0 / 0 | ×0.07 / ×0.07 / ×0.07 |
 | int8 KV only | 6,882.3 MB | +0.80% | 0.944 | 2 | 14.5 (×0.69) |
 
+*Correction (2026-11-27, [journal 065](065-preparing-for-the-gpu.md)): the bf16 quality rows in this entry were measured with RoPE's frequencies also rounded to bf16, a bug since fixed. Re-measured on the same windows with exact frequencies: ours +0.02% (top-1 0.986), unchanged; **Qwen3 +0.20%** (top-1 0.977), not +0.27%. The speed figures were not re-measured. The table is left as it was measured.*
+
 - **int8 is cheap, int4 is not**, and the group size is decisive: halving the group from 64 to 32 recovers 3.6 points of perplexity for 54 MB; one scale per channel costs 54 points more. This is the Part 5 prediction (a smaller group, a smaller step) meeting weights with outliers.
 - **The int8 KV cache costs more than int8 weights** on Qwen3 (+0.80% against +0.67%) and ×3.94 fewer KV bytes. *Hypothesis, not tested:* keys have a few large channels and I quantize per token; [KIVI](https://arxiv.org/abs/2402.02750) quantizes keys per channel.
 - **Speed.** Dequantizing Qwen3's `w_gate` (6144 × 2048) alone takes 1.28 ms at int8, **2.3× the whole fp32 matmul** (0.55 ms); the whole model decodes at ×0.14–×0.27 (int8) and ×0.06–×0.15 (int4).

@@ -199,6 +199,8 @@ cache per token measured from real caches is 20,480 → 5,280 B (ours) and 229,3
 | int8 + int8 KV | +1.39% | 0.938 | 3 | 1 to 13 |
 | int4 + int8 KV | +20.42% | 0.756 | 0 | 0 to 4 |
 
+*Correction (2026-11-27, [math doc 065](065-half-precision.md)): both bf16 rows above were measured with RoPE's frequencies also rounded to bf16, since fixed. Re-measured on the same windows: ours +0.02% (0.986), unchanged; Qwen3 **+0.20%** (0.977), not +0.27%. The first-divergence columns of those two rows were measured with the bug and are not updated.*
+
 What this says. **A barely trained model is easy to quantize, a trained one is not.** Ours barely moves at int4 (+0.78%) even though int4 changes its top-1 token at 6.8% of positions: its distributions are flat (its top two tokens are
 near ties), so swapping them costs little perplexity. Qwen3 int4 changes the top-1 token at 23.8% of positions and costs +19%, and **none of its eight greedy continuations survives past token 4**. On ours the group size does nothing
 visible (+0.59% to +0.78%, inside the noise of a level); on Qwen3 it is decisive: **+15.4% / +19.0% / +22.0% at groups 32 / 64 / 128 and +72.9% with one scale per channel**, the Part 5 prediction (a smaller group has a smaller step) with
@@ -292,7 +294,7 @@ None of these methods is implemented here: this repo has plain round-to-nearest,
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%

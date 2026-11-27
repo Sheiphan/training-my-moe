@@ -306,6 +306,37 @@ def test_ignored_fields_are_accepted_and_the_model_name_is_echoed(make):
     assert status == 200 and body["model"] == "qwenmoe"
 
 
+# ---- stream usage (journal 065) -----------------------------------------------------------------------------------------
+
+def test_a_stream_with_include_usage_ends_with_one_usage_chunk_before_done(make):
+    run = make()
+    base = {"prompt": "the quick brown", "max_tokens": 7}
+    _, _, plain, _ = run.stream(base)
+    _, _, events, _ = run.stream({**base, "stream_options": {"include_usage": True}})
+    assert events[-1] == "[DONE]" and plain[-1] == "[DONE]"
+    usage = json.loads(events[-2])
+    assert usage["choices"] == [] and usage["usage"] == {"prompt_tokens": 15, "completion_tokens": 7, "total_tokens": 22}
+    # everything before the usage chunk is what a stream without the option sends (the id and timestamp aside)
+    strip = lambda evs: [{k: v for k, v in json.loads(e).items() if k not in ("id", "created")} for e in evs]
+    assert strip(events[:-2]) == strip(plain[:-1])
+    assert not any("usage" in json.loads(e) for e in plain[:-1])                       # absent by default
+
+
+def test_include_usage_false_or_empty_leaves_the_stream_alone(make):
+    run = make()
+    for options in ({"include_usage": False}, {}):
+        _, _, events, _ = run.stream({"prompt": "the", "max_tokens": 3, "stream_options": options})
+        assert not any("usage" in json.loads(e) for e in events[:-1])
+
+
+@pytest.mark.parametrize("options", [3, "yes", [], {"include_usage": 1}, {"include_usage": "true"}])
+def test_malformed_stream_options_are_rejected(make, options):
+    run = make()
+    status, _, out = run.post({"prompt": "the", "max_tokens": 3, "stream": True, "stream_options": options})
+    assert status == 400 and out["error"]["param"] == "stream_options"
+    assert run.server._inflight == 0 and run.server.engine.pool.n_used == 0
+
+
 # ---- disconnect => abort ----------------------------------------------------------------------------------------------
 
 def test_a_mid_stream_disconnect_aborts_the_request_and_frees_its_blocks(make):

@@ -104,6 +104,7 @@ def draw_from_cdf(probs: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
     cumulative sum equals its predecessor's, so it cannot be the first to exceed `u`; the one way to land past the end (`u`
     rounding up to the total) is sent to the most probable token instead of to the last id.
     """
+    probs = probs.float()                            # a bf16 running sum cannot resolve small steps: most tokens became undrawable
     cdf = probs.cumsum(dim=-1)
     idx = torch.searchsorted(cdf, u * cdf[:, -1:], right=True).clamp_(max=probs.size(-1) - 1)
     return torch.where(probs.gather(-1, idx) > 0, idx, probs.argmax(dim=-1, keepdim=True))
@@ -120,7 +121,7 @@ def filtered_probs(
     temperature, then `top_k` -> `top_p` -> `min_p` (each keeps at least the argmax), then softmax. Needs
     `temperature > 0`. Split out of `_sample_next` (task 14) so that speculative decoding can ask for the target's
     distribution at several positions without drawing from it; `_sample_next` calls it, so the two cannot drift."""
-    scaled_logits = next_logits / temperature
+    scaled_logits = next_logits.float() / temperature      # float32 whatever the model runs in (a no-op for float32 logits)
     if top_k is not None:
         scaled_logits = filter_top_k(scaled_logits, top_k)
     if top_p is not None:

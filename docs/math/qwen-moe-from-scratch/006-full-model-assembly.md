@@ -368,7 +368,7 @@ Two design points, both from the journal entry:
   ALiBi) to be consistent across depth.
 - **With `positional_scheme="nope"` it has no numeric effect.**
   `NoPositional.apply_to_qk(q, k, positions)` returns `q, k` unchanged
-  ([`positional.py:82-85`](../../../qwenmoe/model/positional.py#L82)) and
+  ([`positional.py:107-110`](../../../qwenmoe/model/positional.py#L107)) and
   `attention_bias_positions(...)` returns `None`. The vector is still
   built and passed — it is *plumbing that a different `positional_scheme`
   would use*. Under `"rope"`, positions $0,1,2$ would rotate each token's
@@ -1420,7 +1420,7 @@ If you change the running example, rerun it.*
 
 The diagram is cumulative: every box derived by this doc or an earlier one is shown, and components from later docs are not drawn yet, so reading the docs in order replays how the architecture grew. The top box is this doc's title and what it adds. The [full final architecture](../architecture-evolution.md) has everything.
 
-**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
+**Colour key:** 🟨 **introduced by this doc** · 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-065). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
