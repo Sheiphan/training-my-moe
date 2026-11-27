@@ -94,6 +94,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "QUANT": ("Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul", 61, "infer", None),
     "MOEINF": ("MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path", 62, "infer", None),
     "SERVE": ("Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain", 63, "infer", None),
+    "CAP": ("Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog", 64, "infer", None),
 }
 
 GROUPS = [
@@ -163,6 +164,7 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("ROUTER", "MOEINF", "real routing counts", DOT, None), ("EXPERTS", "MOEINF", "which experts a step reads", DOT, None),
     ("ENGINE", "MOEINF", "gather threshold per forward", DOT, None), ("BUDGET", "MOEINF", "uniform-routing floor, measured", DOT, None),
     ("ENGINE", "SERVE", "one thread owns it; add_request / cancel / step", DOT, None), ("STREAM", "SERVE", "text deltas become SSE events", DOT, None),
+    ("SERVE", "CAP", "a measured curve, an SLO, a bounded queue, a watchdog", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -314,6 +316,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     63: ("The serving surface", "what a histogram stores and how a quantile is read back from it (eight observations by hand), the worst-case error of a bucket grid, why histograms add across replicas and percentiles do not, the bytes one SSE event costs on the wire, a queued request's wait from counting iterations (predicted, then measured), and Little's law over a closed loop",
          "qwenmoe/infer/metrics.py, qwenmoe/infer/server.py",
          "**Reuses 048's percentiles and queue arithmetic and 058's streams**; a tiny model with a sleep in the runner, so the arithmetic has something to predict (the 300M numbers are in the journal)."),
+    64: ("Capacity, overload and faults", "the sustainable rate of one replica from a measured curve (the last point inside the SLO, the knee never interpolated), replicas for 3,000 users by the response-time law and Little's law (151, estimated), the refusals, a bounded queue at 5.19 req/s (p99 TTFT 15.9 s unbounded, 3.06, 2.52, 2.15 s for bounds 8, 4, 2) and a prediction about it that was wrong by 37% and 75%, what a kernel send buffer absorbs from a client that never reads (463,730 bytes against 6,320 when capped), and four faults with their end state read from the block pool",
+         "qwenmoe/infer/capacity.py, qwenmoe/infer/loadtest.py, qwenmoe/infer/server.py",
+         "**Reuses 063's server and 048's percentiles and SLO**; the curve and overload numbers are MEASURED inputs from `runs/infer_bench/capacity/` (git-ignored, pinned in the script, labelled), the faults and the socket buffers run live on a tiny model"),
 }
 
 
@@ -383,6 +388,7 @@ REFS: dict[str, tuple[str, str]] = {
     "QUANT": ("qwenmoe/infer/quant.py", r"^class QuantLinear"),
     "MOEINF": ("qwenmoe/infer/moe_stats.py", r"^class RoutingRecorder"),
     "SERVE": ("qwenmoe/infer/server.py", r"^class InferenceServer"),
+    "CAP": ("qwenmoe/infer/capacity.py", r"^def plan"),
 }
 ROOT = HERE.parent.parent
 
@@ -502,6 +508,7 @@ STEPS: dict[str, str] = {
     "QUANT": r"^## Part 1 — Four weights, by hand",
     "MOEINF": r"^## Part 1 — How many experts does a batch touch",
     "SERVE": r"^## Part 1 — A histogram stores counts per bucket",
+    "CAP": r"^## Part 1 — The sustainable rate of one replica",
 }
 
 
@@ -557,7 +564,7 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
-    ("inference", "Inference engineering (046-063): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving, the HTTP serving surface", "#fecdd3", "#be123c"),
+    ("inference", "Inference engineering (046-064): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving, the HTTP serving surface, capacity planning and fault handling", "#fecdd3", "#be123c"),
 ]
 
 

@@ -364,7 +364,7 @@
 
 ## Phase 5 - Production serving to thousands of users (syllabus weeks 14-16)
 
-- [ ] 23. Capacity planning, overload and failure handling
+- [x] 23. Capacity planning, overload and failure handling
   - `qwenmoe/infer/capacity.py` and `scripts/capacity_plan.py` per design.md.
     A load-test driver that overloads the server, kills the engine thread
     mid-run, injects a stuck request, an out-of-blocks burst and a client that
@@ -381,6 +381,9 @@
     where a cluster is available, and labelled untested otherwise.
   - Journal + math doc + verify script: the capacity arithmetic for a stated
     concurrency, from this repo's own measured curve, every assumption listed.
+  - Done out of order (tasks 19-22 need a GPU), 2026-11-27: `capacity.py`, `loadtest.py`, `scripts/load_test.py`, `scripts/capacity_plan.py`,
+    `deploy/`, `docs/runbook-inference-serving.md`, journal 064. The overload run did **not** bring admitted p99 TTFT inside the SLO at any queue bound
+    tried (2, 4, 8); the manifests were not applied to any cluster.
   - Syllabus weeks 14-15. _Requirements: 13_
 
 - [ ] 24. Capstone report

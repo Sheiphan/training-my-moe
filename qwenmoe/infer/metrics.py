@@ -310,6 +310,8 @@ class ServerMetrics:
                                        "Share of prompt tokens served from the prefix cache since the server became ready (0 when caching is off).")
         self.in_flight = r.gauge(p + "http_in_flight_requests", "Completion requests an HTTP handler is serving right now.")
         self.ready = r.gauge(p + "ready", "1 once the model is loaded, warmed up and the engine loop is running, and until draining starts.")
+        self.heartbeat_age = r.gauge(p + "engine_heartbeat_age_seconds",
+                                     "Seconds since the engine loop last finished an iteration (refreshed at scrape time; it only grows if the loop is stuck).")
         self.preemptions = r.counter(p + "preemptions_total", "Requests the engine evicted from the cache to make room (they are recomputed).")
         self.requests = r.counter(p + "requests_total", "Admitted requests by how they ended.", ["outcome"])
         self.rejected = r.counter(p + "rejected_requests_total", "Requests turned away before admission, by reason.", ["reason"])

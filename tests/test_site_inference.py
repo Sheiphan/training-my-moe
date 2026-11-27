@@ -590,3 +590,49 @@ def test_queued_ttft_matches_the_engine_timeline(n_a, j, d):
     while eng.has_unfinished:
         eng.step()
     assert close(b.token_times[0] - b.arrival_time, node([{"fn": "queuedTtft", "args": [n_a, j, d]}])[0], 1e-12)
+
+
+# ---- 064: capacity planning ------------------------------------------------------------------------------------------
+
+CURVE_ROWS = [(1, 0.2, 0.04, 2.0), (2, 0.3, 0.05, 2.2), (4, 0.9, 0.06, 2.8), (6, 4.0, 0.09, 9.0), (8, 20.0, 0.20, 30.0)]
+
+
+@pytest.mark.parametrize("slo_ttft,slo_tpot", [(1.0, 0.08), (100.0, 1.0), (0.1, 0.08), (0.9, 0.06), (1.0, 0.055), (0.25, 1.0)])
+def test_capacity_sustainable_matches_the_python(slo_ttft, slo_tpot):
+    from qwenmoe.infer.bench import SLO
+    from qwenmoe.infer.capacity import Curve, RequestMix, sustainable_rate
+
+    rows = [dict(offered_rps=r, ttft_p99_s=a, tpot_p99_s=b, e2e_mean_s=c, n=200) for r, a, b, c in CURVE_ROWS]
+    py = sustainable_rate(Curve.from_rows(rows, RequestMix(64, 48), "x"), SLO(slo_ttft, slo_tpot))
+    pts = [{"rps": r, "ttft": a, "tpot": b, "rejected": 0} for r, a, b, _ in CURVE_ROWS]
+    js = node([{"fn": "capacitySustainable", "args": [pts, {"ttft": slo_ttft, "tpot": slo_tpot}]}])[0]
+    assert js["status"] == py.status and js["rate"] == py.rate_rps and js["upper"] == py.upper_bound_rps
+
+
+def test_capacity_sustainable_treats_a_shedding_point_as_outside_like_the_python():
+    from qwenmoe.infer.bench import SLO
+    from qwenmoe.infer.capacity import Curve, RequestMix, sustainable_rate
+
+    rows = [dict(offered_rps=1, ttft_p99_s=.2, tpot_p99_s=.04, e2e_mean_s=2.0, n=200),
+            dict(offered_rps=2, ttft_p99_s=.2, tpot_p99_s=.04, e2e_mean_s=2.0, n=200, rejected_fraction=0.05)]
+    py = sustainable_rate(Curve.from_rows(rows, RequestMix(64, 48), "x"), SLO(1.0, 0.08))
+    js = node([{"fn": "capacitySustainable", "args": [[{"rps": 1, "ttft": .2, "tpot": .04, "rejected": 0}, {"rps": 2, "ttft": .2, "tpot": .04, "rejected": 0.05}],
+                                                       {"ttft": 1.0, "tpot": 0.08}]}])[0]
+    assert (js["rate"], js["upper"]) == (py.rate_rps, py.upper_bound_rps) == (1, 2)
+
+
+@pytest.mark.parametrize("target,cap,spare", [(30, 0.7, 1), (2.8, 0.7, 0), (2.81, 0.7, 0), (100, 1.0, 2), (7.7, 0.5, 3)])
+def test_capacity_replicas_match_the_python_plan(target, cap, spare):
+    from qwenmoe.infer.bench import SLO
+    from qwenmoe.infer.capacity import Curve, RequestMix, plan
+
+    rows = [dict(offered_rps=r, ttft_p99_s=a, tpot_p99_s=b, e2e_mean_s=c, n=200) for r, a, b, c in CURVE_ROWS]
+    py = plan(Curve.from_rows(rows, RequestMix(64, 48), "x"), SLO(1.0, 0.08), RequestMix(64, 48), target_rps=target, utilization_cap=cap, spare_replicas=spare)
+    js = node([{"fn": "capacityReplicas", "args": [target, 4, cap, spare]}])[0]
+    assert js["total"] == py.replicas and close(js["perReplica"], py.per_replica_rps, 1e-12)
+
+
+def test_users_to_rps_matches_the_python():
+    from qwenmoe.infer.capacity import users_to_rps
+
+    assert close(node([{"fn": "usersToRps", "args": [3000, 20, 2.8]}])[0], users_to_rps(3000, 20.0, 2.8), 1e-12)

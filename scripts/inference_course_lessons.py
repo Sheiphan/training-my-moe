@@ -15,6 +15,7 @@ PHASES = {
     3: ("Phase 3 · Serve requests", "each request with its own sampling, streamed as text"),
     4: ("Phase 4 · Change how decoding works", "spend fewer weight reads per token: draft and verify, then smaller weights"),
     5: ("Phase 5 · A mixture of experts at inference", "what routing changes about the bytes a step reads, the balance of the load and the cost of spreading experts over devices"),
+    6: ("Phase 6 · Production serving", "how many replicas, what happens past the knee, and what happens when something breaks"),
 }
 
 UPCOMING = [
@@ -22,7 +23,6 @@ UPCOMING = [
     (20, "Checkpoint", "Suite green; the comparison entry reviewed for any number I cannot trace."),
     (21, "[GPU] Tensor-parallel scaling", "Splitting one model across GPUs."),
     (22, "[GPU] Expert parallelism and disaggregation", "Putting experts on different GPUs; separating prefill from decode."),
-    (23, "Capacity planning, overload and failure", "How many requests a machine can carry, and what happens past that."),
     (24, "Capstone report", "The whole study, written up."),
 ]
 
@@ -705,6 +705,47 @@ L.append(dict(
         ("Why does a full queue say 429 instead of waiting?", "A request that would wait longer than its client stays connected is cheaper refused: the client can try another replica at once, and the work was never started."),
         ("Why is <code>/readyz</code> false while draining?", "So the load balancer stops sending new requests to a replica that is about to exit, while the ones already running finish."),
         ("Why does the server export buckets and not a p95?", "Buckets add across replicas and over time; percentiles do not. The cost is that a quantile is only as sharp as the grid around it: the widest gap in ours is a factor of 3.")],
+))
+
+# ---------------------------------------------------------------------------------------------------------- 23 (064)
+L.append(dict(
+    n=23, slug="capacity-and-faults", task="23", entry="064", journal="064-capacity-overload-and-faults.md",
+    math="064-capacity-overload-and-faults.md", verify="verify_064_capacity.py",
+    title="Capacity, overload and faults", date="2026-11-27", phase=6, tests=1596,
+    question="How many replicas for thousands of users, from a curve I measured and not a guess? What does the server do when it is overloaded, and when something breaks?",
+    headline="One laptop replica sustains 1.246 req/s inside the SLO; 3,000 users is 151 replicas, estimated. A bounded queue cut the admitted tail from 15.9 s to 2-3 s but never inside the 2 s SLO, and my prediction of why was wrong.",
+    **{"try": "walk a latency curve to its sustainable rate and turn users into replicas"},
+    code=[("qwenmoe/infer/capacity.py", "curve + SLO + target in; replicas and assumptions out; it refuses"), ("qwenmoe/infer/loadtest.py", "open-loop HTTP load and fault injectors"), ("scripts/load_test.py", "sweep, overload, faults"), ("docs/runbook-inference-serving.md", "symptoms, dashboards, alerts, first actions")],
+    body="\n".join([
+        sec("The idea: the arithmetic is three measured things and three chosen ones",
+            p("Measured: for each offered request rate, the p99 TTFT, p99 TPOT and mean end-to-end time of <i>one</i> replica, with arrivals that do not wait for answers (open loop). Chosen: the SLO, the target (a rate, or users and their think time) and a headroom policy. "
+              "The sustainable rate is the last point of the unbroken run, from the bottom, that is inside the SLO. The knee between that point and the first one outside is <b>not interpolated</b>, and a later point that comes back inside is ignored."),
+            terms([("open loop", "requests arrive at instants that do not depend on earlier answers; the only way to offer more load than the server can carry"),
+                   ("goodput", "requests that finished and were useful, per second; it flattens when the server saturates"),
+                   ("Little's law", "mean in the system = arrival rate x mean time in the system; with users, rate = N / (think + response)"),
+                   ("watchdog", "the engine loop stamps a heartbeat every iteration; a stale stamp fails liveness, so a wedged step stops looking healthy")])),
+        sec("Try it: from a curve to a replica count", widget("capacity", "Sustainable rate and replicas")),
+        sec("What was measured",
+            p(tag("measured") + " <b>The curve.</b> Our 300M model on MPS behind the HTTP server, open-loop Poisson, 110 requests behind each p99. Inside the SLO (p99 TTFT 2 s, p99 TPOT 0.12 s) at 0.62 and 1.25 req/s; outside at 2.49 (p99 TTFT 2.72 s). Goodput saturates at 3.0-3.3 req/s. "
+              "<b>3,000 users, 20 s think time, 70% utilisation, one spare: 151 replicas, estimated</b> (130.1 req/s, 0.872 per replica, 2.67 in flight each). It refuses an SLO no measured point meets, and a request mix the curve was not measured on."),
+            p(tag("measured") + " <b>Overload at 5.19 req/s.</b> Queue bound 1000: admitted p99 TTFT 15.9 s. Bounds 8, 4, 2: 3.06, 2.52, 2.15 s, with 25%, 28%, 31% answered 429 with <code>Retry-After</code> and goodput not lower (3.28 against 2.80). "
+              "<b>No bound met the SLO.</b> I predicted 1.84 s and 1.23 s for bounds 4 and 2 (wait = Q / service rate): 37% and 75% low. A test of one explanation (long prefill iterations) with chunked prefill changed nothing (2.54 s against 2.52 s). The floor is <b>unexplained</b>."),
+            table(["fault", "what happened"], [["a wedged engine step", "<code>/healthz</code> said 200 for the whole 4 s until the watchdog existed; then 500 and 503, and it recovered when the step returned"],
+                                               ["the engine thread dies", "all four streams ended within 0.92 s with an error; a new request got 503 in 2 ms; recovery is a process restart"],
+                                               ["a 20-block pool, eight requests", "11 preemptions, every request still correct, pool empty after"],
+                                               ["a request past its 1 s deadline", "ended at 1.03 s; a neighbour was unharmed; pool empty"],
+                                               ["a client that never reads", "not reproduced at this output size: the kernel buffered 463,730 bytes (6,320 with a 4 KB cap)"]]),
+            measured_note("journal 064 and math doc 064; one loaded laptop (MPS); the manifests in deploy/ were never applied to a cluster; nothing here speaks about a GPU.")),
+        sec("What went wrong",
+            wrong(["<b>I contaminated a measurement</b> by running other things during the first sweep point: p99 TPOT 0.135 against a clean 0.089. I re-ran it quietly and kept both files.",
+                   "<b>My first overload test was a burst</b> (400 req/s: five admitted, forty-three refused), not an overload.",
+                   "<b>The never-reads fault did not reproduce</b>: the kernel buffered the whole stream. Measuring that led to a new setting, <code>send_buffer_bytes</code>.",
+                   "<b>A wrong prediction</b> and an untested-then-tested hypothesis, both recorded as such."])),
+    ]),
+    qa=[("Why not interpolate the knee?", "The p99 is least smooth exactly there; a made-up point is the one most likely to be believed."),
+        ("Why does shedding not lower goodput?", "A request that waited 11 s was served but late; refusing it early frees the slot for one that can still be useful."),
+        ("Is 151 a real answer?", "It is arithmetic on one laptop's curve with stated policy inputs. The structure carries to a GPU; the figure does not."),
+        ("Why does the watchdog skip a model that is loading?", "A model takes minutes to load, and a watchdog that fired then would restart it for ever. Loading is the startup probe's job.")],
 ))
 
 LESSONS = L

@@ -523,6 +523,38 @@
     update();
   };
 
+  /* ---------- 064: capacity and faults ---------- */
+  mounts.capacity = (root) => {
+    const curve = el("textarea", { "aria-label": "Latency curve", rows: 7 },
+      "0.623, 0.423, 0.0867\n1.246, 0.538, 0.0893\n2.492, 2.723, 0.1273\n3.740, 4.965, 0.1200\n4.980, 9.820, 0.1043\n6.230, 15.895, 0.1190");
+    const sloT = number(2.0, { min: 0, step: 0.1 }), sloP = number(0.12, { min: 0, step: 0.01 });
+    const users = number(3000, { min: 1 }), think = number(20, { min: 0 }), resp = number(3.062, { min: 0.001, step: 0.1 });
+    const cap = number(0.7, { min: 0.05, max: 1, step: 0.05 }), spare = number(1, { min: 0, step: 1 });
+    const out = el("div", { class: "out" }), note = el("p", { class: "note" });
+    const update = () => {
+      out.textContent = "";
+      const pts = curve.value.split("\n").map(nums).filter((r) => r.length >= 3).map(([rps, ttft, tpot]) => ({ rps, ttft, tpot, rejected: 0 }));
+      if (pts.length < 2 || pts.some((q, i) => i && q.rps <= pts[i - 1].rps)) { note.textContent = "Give at least two lines of: offered rate, p99 TTFT, p99 TPOT, with the rate increasing."; return; }
+      const s = L.capacitySustainable(pts, { ttft: Number(sloT.value), tpot: Number(sloP.value) });
+      if (s.status === "no_point_inside") {
+        out.append(stat("sustainable rate", "none: refused", true));
+        note.textContent = "Even the lowest measured rate breaks the SLO, so any rate would be extrapolation downward. Measure lower rates or relax the SLO.";
+        return;
+      }
+      const lam = L.usersToRps(Number(users.value), Number(think.value), Number(resp.value));
+      const r = L.capacityReplicas(lam, s.rate, Number(cap.value), Number(spare.value));
+      out.append(stat("sustainable rate", fmt(s.rate, 4) + " req/s", true), stat("SLO broken at", s.upper === null ? "never (knee not reached)" : fmt(s.upper, 4) + " req/s"),
+        stat("target", fmt(lam, 2) + " req/s"), stat("per replica", fmt(r.perReplica, 4) + " req/s"), stat("replicas (estimated)", String(r.total), true));
+      note.textContent = "The sustainable rate is the last point of the unbroken run inside the SLO; the knee between it and the first point outside is not interpolated. " +
+        "target = users / (think + response); replicas = ceil(target / (cap x sustainable)) + spare. Response time is the mean end-to-end time at the operating point: type the one measured at that row. " +
+        "The default curve is the measured one of journal 064 (one loaded laptop, MPS, 300M); it says nothing about a GPU.";
+    };
+    for (const e of [curve, sloT, sloP, users, think, resp, cap, spare]) e.addEventListener("input", update);
+    root.append(label("Curve: offered req/s, p99 TTFT (s), p99 TPOT (s), one point per line", curve), label("SLO: p99 TTFT (s)", sloT), label("SLO: p99 TPOT (s)", sloP),
+      label("Users", users), label("Think time (s)", think), label("Response time at the operating point (s)", resp), label("Utilisation cap", cap), label("Spare replicas", spare), out, note);
+    update();
+  };
+
   /* ---------- mount ---------- */
   document.querySelectorAll("[data-widget]").forEach((root) => {
     const build = mounts[root.dataset.widget];

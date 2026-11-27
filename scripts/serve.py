@@ -50,13 +50,21 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a request still unfinished this long after it arrived is aborted (504 / finish_reason timeout)")
     p.add_argument("--drain-grace-s", type=float, default=d.drain_grace_s, help="SIGTERM: in-flight requests get this long, then are cancelled")
     p.add_argument("--retry-after-s", type=int, default=d.retry_after_s, help="the Retry-After header of every 429 and 503")
+    p.add_argument("--socket-timeout-s", type=float, default=d.socket_timeout_s,
+                   help="a connection that cannot be written to (a client that never reads) or sits idle this long is dropped, which cancels its request")
+    p.add_argument("--send-buffer-bytes", type=int, default=d.send_buffer_bytes,
+                   help="SO_SNDBUF per connection (default: the OS's): bounds what the kernel holds for a client that never reads")
+    p.add_argument("--stall-timeout-s", type=float, default=d.stall_timeout_s,
+                   help="watchdog: /healthz fails and /readyz goes 503 if the engine loop finishes no iteration for this long (default: off)")
     add_engine_flags(p)
     return p
 
 
 def serve_config(args: argparse.Namespace) -> ServeConfig:
     return ServeConfig(host=args.host, port=args.port, request_timeout_s=args.request_timeout_s,
-                       drain_grace_s=args.drain_grace_s, retry_after_s=args.retry_after_s)
+                       drain_grace_s=args.drain_grace_s, retry_after_s=args.retry_after_s,
+                       socket_timeout_s=args.socket_timeout_s, stall_timeout_s=args.stall_timeout_s,
+                       send_buffer_bytes=args.send_buffer_bytes)
 
 
 def engine_factory(args: argparse.Namespace, config: EngineConfig):

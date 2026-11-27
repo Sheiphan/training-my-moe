@@ -1,0 +1,12 @@
+# The Service routes only to pods whose readinessProbe (/readyz) passes. Streaming (SSE) needs the proxy in front of it to
+# neither buffer nor time out a long response: the server already sends `X-Accel-Buffering: no`; set the load balancer's idle
+# timeout above the longest stream (the drain grace is a reasonable floor).
+apiVersion: v1
+kind: Service
+metadata:
+  name: qwenmoe-serve
+  labels: {app: qwenmoe-serve}
+spec:
+  selector: {app: qwenmoe-serve}
+  ports:
+    - {name: http, port: 80, targetPort: http}

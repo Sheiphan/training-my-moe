@@ -4,7 +4,7 @@
 
 Read each doc's own footer to see only what existed at that point. Colours show the era each box was introduced in; boxes are grouped by where they live in the code (`qwenmoe/data`, `model`, `train`, and so on).
 
-**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-063). Dotted lines are optional or alternative paths.
+**Colour key:** 🟦 Foundation (004-011) · 🟩 Modernization (016-031) · 🟪 Evaluation and scale (032-038) · 🟧 Real data and hardware (039-044) · 🟥 Inference engineering (046-064). Dotted lines are optional or alternative paths.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"background": "#F5F1E6", "clusterBkg": "#F5F1E6", "clusterBorder": "#a8a29e", "edgeLabelBackground": "#F5F1E6", "primaryTextColor": "#1f2937", "lineColor": "#57534e"}}}%%
@@ -56,6 +56,7 @@ flowchart TB
   subgraph G_infer["Inference"]
     GEN["generate(): decode loop"]
     SAMP["min-p + repetition penalty"]
+    CAP["Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog"]
     STREAM["Streaming: per-request seeds, stop strings, incremental detokenization"]
     BUDGET["KV budget + decode roofline: bytes, FLOPs, floor"]
     BENCH["Benchmark harness: percentiles, open vs closed loop"]
@@ -80,7 +81,6 @@ flowchart TB
     PRES["BASELINE_V2 / FINEGRAINED presets"]
     BAL["Expert load, CV, routing entropy"]
     SPREAD["Attention-logit spread"]
-    CAP["Capacity check: params, memory, KV"]
     ROOF["MFU + roofline: why the MoE dispatch is slow"]
   end
   POS --> ATTN
@@ -181,6 +181,7 @@ flowchart TB
   BUDGET -.->|uniform-routing floor, measured| MOEINF
   ENGINE -.->|one thread owns it; add_request / cancel / step| SERVE
   STREAM -.->|text deltas become SSE events| SERVE
+  SERVE -.->|a measured curve, an SLO, a bounded queue, a watchdog| CAP
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -190,9 +191,9 @@ flowchart TB
   classDef desc fill:#FBF9F3,stroke:#9ca3af,color:#111827,text-align:left
   class TOK,DATA,IDS,EMB,FNORM,HEAD,AUXC,N1,POS,ATTN,R1,N2,ROUTER,EXPERTS,SHARED,AUXLOSS,R2,LOSS,OPT,GEN,SCALE foundation
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
-  class GACC,ABL,BUDG,PRES,BAL,SPREAD,CAP evaluation
+  class GACC,ABL,BUDG,PRES,BAL,SPREAD evaluation
   class SAMPLER,ROOF hardware
-  class STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE inference
+  class CAP,STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -244,7 +245,7 @@ flowchart TB
 | BASELINE_V2 / FINEGRAINED presets | [034 · Part 2 — The segmentation-invariance algebra](moe-modernization/034-modernized-presets.md#part-2--the-segmentation-invariance-algebra) | [journal 034](../../journey_of_a_model/moe-modernization/034-modernized-presets.md) | [`configs/presets.py:107`](../../configs/presets.py#L107) |
 | Expert load, CV, routing entropy | [035 · Part 3 — Expert load, coefficient of variation, a...](moe-modernization/035-modernized-presets-training-run.md#part-3--expert-load-coefficient-of-variation-and-routing-entropy-derived-from-zero) | [journal 035](../../journey_of_a_model/moe-modernization/035-modernized-presets-training-run.md) | [`scripts/export_trace.py:198`](../../scripts/export_trace.py#L198) |
 | Attention-logit spread | [036 · Part 2 — The forward pass, then the new operations](moe-modernization/036-attention-logit-spread.md#part-2--the-forward-pass-then-the-new-operations) | [journal 036](../../journey_of_a_model/moe-modernization/036-visualizations-for-the-modernized-model.md) | [`scripts/export_trace.py:198`](../../scripts/export_trace.py#L198) |
-| Capacity check: params, memory, KV | [037 · Part 2 — estimate_params: parameter counting with...](moe-modernization/037-scale-presets-and-capacity-check.md#part-2--estimate_params-parameter-counting-without-building-a-model) | [journal 037](../../journey_of_a_model/moe-modernization/037-scale-presets-and-capacity-check.md) | [`scripts/check_capacity.py:172`](../../scripts/check_capacity.py#L172) |
+| Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog | [064 · Part 1 — The sustainable rate of one replica (HAN...](inference-engineering/064-capacity-overload-and-faults.md#part-1--the-sustainable-rate-of-one-replica-hand-then-computed) | [journal 064](../../journey_of_a_model/inference-engineering/064-capacity-overload-and-faults.md) | [`qwenmoe/infer/capacity.py:190`](../../qwenmoe/infer/capacity.py#L190) |
 | Streaming: per-request seeds, stop strings, incremental detokenization | [058 · Part 3 — A token can end inside a character (HAND...](inference-engineering/058-sampling-and-streaming.md#part-3--a-token-can-end-inside-a-character-hand-then-the-real-detokenizer) | [journal 058](../../journey_of_a_model/inference-engineering/058-sampling-and-streaming.md) | [`qwenmoe/infer/streaming.py:133`](../../qwenmoe/infer/streaming.py#L133) |
 | StepOffsetSampler + checkpoint retention | [041 · Part 2 — Resume is a pure function](moe-modernization/041-step-offset-sampler-and-long-run-arithmetic.md#part-2--resume-is-a-pure-function) | [journal 041](../../journey_of_a_model/moe-modernization/041-a-run-that-survives-the-night.md) | [`qwenmoe/data/sampler.py:56`](../../qwenmoe/data/sampler.py#L56) |
 | MFU + roofline: why the MoE dispatch is slow | [044 · Part 4 — The roofline](moe-modernization/044-mfu-and-the-roofline.md#part-4--the-roofline) | [journal 044](../../journey_of_a_model/moe-modernization/044-forty-five-minutes-on-a-real-h100.md) | [`qwenmoe/model/moe.py:322`](../../qwenmoe/model/moe.py#L322) |
@@ -262,7 +263,7 @@ flowchart TB
 | Speculative decoding: draft, verify in one forward, roll back | [059 · Part 1 — One verify forward, committed by hand (H...](inference-engineering/059-speculative-decoding.md#part-1--one-verify-forward-committed-by-hand-hand) | [journal 059](../../journey_of_a_model/inference-engineering/059-speculative-decoding.md) | [`qwenmoe/infer/speculative.py:43`](../../qwenmoe/infer/speculative.py#L43) |
 | Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul | [061 · Part 1 — Four weights, by hand (HAND, then COMPUTED)](inference-engineering/061-quantization.md#part-1--four-weights-by-hand-hand-then-computed) | [journal 061](../../journey_of_a_model/inference-engineering/061-quantization.md) | [`qwenmoe/infer/quant.py:121`](../../qwenmoe/infer/quant.py#L121) |
 | MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path | [062 · Part 1 — How many experts does a batch touch? (HA...](inference-engineering/062-moe-inference.md#part-1--how-many-experts-does-a-batch-touch-hand-then-computed) | [journal 062](../../journey_of_a_model/inference-engineering/062-moe-inference.md) | [`qwenmoe/infer/moe_stats.py:38`](../../qwenmoe/infer/moe_stats.py#L38) |
-| Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](inference-engineering/063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:126`](../../qwenmoe/infer/server.py#L126) |
+| Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](inference-engineering/063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:137`](../../qwenmoe/infer/server.py#L137) |
 
 ## Timeline
 

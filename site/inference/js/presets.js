@@ -108,6 +108,21 @@
     "default": "1",
     "name": "retry_after_s",
     "type": "int"
+   },
+   {
+    "default": "60.0",
+    "name": "socket_timeout_s",
+    "type": "float"
+   },
+   {
+    "default": "None",
+    "name": "send_buffer_bytes",
+    "type": "int | None"
+   },
+   {
+    "default": "None",
+    "name": "stall_timeout_s",
+    "type": "float | None"
    }
   ]
  },

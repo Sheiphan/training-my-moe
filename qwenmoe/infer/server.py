@@ -37,9 +37,20 @@ the requests already admitted finish for up to `drain_grace_s`, then cancels wha
 decision and the in-flight count share one lock, so a request is either rejected or counted: drain can never conclude
 "nothing in flight" while a handler is between its check and its submit.
 
+**Watchdog and slow clients (task 23).** Two faults the first version could not see. (1) The engine thread is alive but wedged inside
+a step (a kernel that never returns): the handlers still answer, so `/healthz` said "ok" for a server that served nothing. With
+`ServeConfig.stall_timeout_s` set, the engine loop stamps a heartbeat each iteration (idle ticks too), and `/healthz` fails
+(500, `engine_stalled`), `/readyz` goes 503 and new requests are refused, while the engine thread is still not dead and recovers
+by itself if the step ever returns. It is only judged once the server is ready, so a slow model load is not a stall. (2) A client
+that stops reading: the handler blocks in `write`, cannot look for a closed socket, and the request keeps its KV blocks. The
+socket timeout (`socket_timeout_s`, was a hard-coded 60) turns that block into a failed write and so a cancel; and the kernel's
+send buffer absorbs a lot first (measured, journal 064), so `send_buffer_bytes` can cap it.
+
 **What this is not.** One engine, one process, no TLS, no auth, no per-client fairness, no request isolation: an exception
 inside `engine.step()` stops the engine thread, fails every in-flight request, and leaves `/healthz` and `/readyz` reporting it
-(a supervisor should restart the process). `Content-Length` bodies only (no chunked uploads), at most 1 MiB. HTTP handlers are
+(a supervisor should restart the process; `deploy/k8s/deployment.yaml` makes the kubelet do so). A request stuck inside a hung step
+has no deadline of its own, because the per-request timeout is enforced by the engine thread between steps: the watchdog and the
+restart are what end it. `Content-Length` bodies only (no chunked uploads), at most 1 MiB. HTTP handlers are
 one thread each, so the number of simultaneous connections is bounded by threads, not by the engine's queue.
 """
 from __future__ import annotations
@@ -146,6 +157,7 @@ class InferenceServer:
         self._inflight = 0
         self._idle = threading.Condition(self._gate)
         self.fatal: BaseException | None = None
+        self._beat = time.monotonic()                       # the engine loop writes it every iteration (a float store: atomic)
         self.engine = None                                  # set by the engine thread; tests may read it, nothing else may write it
         self.tokenizer = None
         self.vocab_size: int | None = None
@@ -162,8 +174,19 @@ class InferenceServer:
         return self._draining
 
     @property
+    def heartbeat_age(self) -> float:
+        return time.monotonic() - self._beat
+
+    @property
+    def stalled(self) -> bool:
+        """The engine loop is alive but has not finished an iteration for `stall_timeout_s`. Only judged once ready: a model that
+        takes minutes to load is loading, not stuck (that is what a startup probe is for)."""
+        limit = self.serve.stall_timeout_s
+        return limit is not None and self._ready.is_set() and self.fatal is None and self.heartbeat_age > limit
+
+    @property
     def is_ready(self) -> bool:
-        return self._ready.is_set() and not self._draining and self.fatal is None
+        return self._ready.is_set() and not self._draining and self.fatal is None and not self.stalled
 
     def start(self) -> "InferenceServer":
         handler = _make_handler(self)
@@ -233,6 +256,8 @@ class InferenceServer:
                 return "draining"
             if not self._ready.is_set():
                 return "not_ready"
+            if self.stalled:
+                return "engine_stalled"
             self._inflight += 1
             self.metrics.in_flight.set(self._inflight)
             return None
@@ -274,6 +299,7 @@ class InferenceServer:
             self._warm_up(engine)
             self.metrics.blocks_total.set(engine.pool.num_blocks)
             prefix_base = dict(engine.prefix_stats())
+            self._beat = time.monotonic()
             self._ready.set()
             self.metrics.ready.set(1)
             self._loop(engine, prefix_base)
@@ -296,6 +322,7 @@ class InferenceServer:
     def _loop(self, engine, prefix_base: dict) -> None:
         m = self.metrics
         while not self._stop.is_set():
+            self._beat = time.monotonic()
             cmds = []
             try:
                 cmds.append(self._inbox.get(timeout=0 if engine.has_unfinished else 0.05))
@@ -310,6 +337,7 @@ class InferenceServer:
                 for row in engine.stats:
                     m.preemptions.inc(row["preemptions"])
                 engine.stats.clear()
+            self._beat = time.monotonic()                              # a step that never returns never reaches this line
             m.queue_depth.set(len(engine.scheduler.waiting))
             m.running.set(len(engine.scheduler.running))
             m.blocks_used.set(engine.pool.n_used)
@@ -433,7 +461,7 @@ def parse_completion_request(body, tokenizer, vocab_size: int | None) -> tuple[l
 def _make_handler(app: InferenceServer):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        timeout = 60                                              # an idle keep-alive connection or a stalled writer is dropped
+        timeout = app.serve.socket_timeout_s                      # an idle keep-alive connection or a stalled writer is dropped
 
         def log_message(self, *args) -> None:                    # the metrics are the log
             pass
@@ -441,6 +469,8 @@ def _make_handler(app: InferenceServer):
         def setup(self) -> None:
             super().setup()
             self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # one SSE event, one packet
+            if app.serve.send_buffer_bytes is not None:
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, app.serve.send_buffer_bytes)
 
         # -- plumbing
         def _count(self, code: int) -> None:
@@ -475,6 +505,8 @@ def _make_handler(app: InferenceServer):
             if path == "/healthz":
                 if app.fatal is not None:
                     self._json(500, {"status": "engine_failed", "error": repr(app.fatal)})
+                elif app.stalled:
+                    self._json(500, {"status": "engine_stalled", "heartbeat_age_s": round(app.heartbeat_age, 3)})
                 else:
                     self._json(200, {"status": "ok"})
             elif path == "/readyz":
@@ -482,11 +514,14 @@ def _make_handler(app: InferenceServer):
                     self._json(503, {"ready": False, "status": "engine_failed"}, self._retry())
                 elif app.draining:
                     self._json(503, {"ready": False, "status": "draining"}, self._retry())
+                elif app.stalled:
+                    self._json(503, {"ready": False, "status": "engine_stalled"}, self._retry())
                 elif not app._ready.is_set():
                     self._json(503, {"ready": False, "status": "loading"}, self._retry())
                 else:
                     self._json(200, {"ready": True, "status": "ready"})
             elif path == "/metrics":
+                app.metrics.heartbeat_age.set(app.heartbeat_age if app._ready.is_set() else 0.0)
                 self._send(200, app.metrics.render().encode(), "text/plain; version=0.0.4; charset=utf-8")
             elif path == "/v1/completions":
                 self._error(405, "use POST", headers={"Allow": "POST"})
@@ -509,7 +544,8 @@ def _make_handler(app: InferenceServer):
             if reason is not None:
                 app.metrics.rejected.inc(labels={"reason": reason})
                 return self._error(503, {"not_ready": "the model is still loading", "draining": "the server is shutting down",
-                                         "engine_failed": "the engine has failed"}[reason], headers=self._retry())
+                                         "engine_failed": "the engine has failed",
+                                         "engine_stalled": "the engine has stopped making progress"}[reason], headers=self._retry())
             try:
                 self._completions(raw)
             finally:

@@ -391,7 +391,32 @@
     return (nA + 1 - j) * d;
   }
 
+  /* ---------- 064: capacity planning (qwenmoe/infer/capacity.py; math doc 064) ---------- */
+
+  /** The last point of the unbroken run, from the lowest rate, that is inside the SLO (both p99 bounds, inclusive; a point that rejected any
+   *  arrivals is outside). points: [{rps, ttft, tpot, rejected}] in increasing rps. Returns {status, rate, upper}: never interpolated. */
+  function capacitySustainable(points, slo) {
+    let inside = null;
+    for (const p of points) {
+      const out = p.ttft > slo.ttft || p.tpot > slo.tpot || (p.rejected || 0) > 0;
+      if (out) return inside === null ? { status: "no_point_inside", rate: 0, upper: p.rps } : { status: "knee_found", rate: inside.rps, upper: p.rps };
+      inside = p;
+    }
+    return { status: "never_left_slo", rate: inside.rps, upper: null };
+  }
+  /** Replicas to carry a request rate: each replica is planned at cap x its sustainable rate; round up; add spares. */
+  function capacityReplicas(target, rate, cap, spare) {
+    const perReplica = cap * rate;
+    const base = Math.ceil(target / perReplica - 1e-12);
+    return { perReplica, base, total: base + spare };
+  }
+  /** The interactive response-time law: N users, each thinking Z seconds then waiting R, issue N / (Z + R) requests per second. */
+  function usersToRps(users, think, response) {
+    return users / (think + response);
+  }
+
   return {
+    capacitySustainable, capacityReplicas, usersToRps,
     HISTOGRAM_GRIDS, histogramGrid, histogramCounts, histogramQuantile, widestRatio, queuedTtft,
     moeStepBytes, tokenStraggler,
     quantizeGroup, bytesPerWeight, dequantizeThenMatmulBytes, roundHalfEven,

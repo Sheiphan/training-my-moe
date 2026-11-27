@@ -339,6 +339,9 @@ class ServeConfig:
     request_timeout_s: float = 120.0
     drain_grace_s: float = 30.0             # SIGTERM -> abort remaining streams after this
     retry_after_s: int = 1                  # value of Retry-After on 429/503
+    socket_timeout_s: float = 60.0          # task 23: a connection that cannot be written to (a client that never reads) or sits idle this long is dropped, which cancels its request
+    send_buffer_bytes: int | None = None    # task 23: None = the OS default. Else SO_SNDBUF on each connection: bounds what the kernel buffers for a client that never reads, so the write blocks (and the socket timeout cancels the request) sooner
+    stall_timeout_s: float | None = None    # task 23: None = no watchdog. Else /healthz fails and /readyz goes 503 when the engine loop has not completed an iteration for this long
 
     def __post_init__(self) -> None:
         if not (0 <= self.port <= 65535):
@@ -349,3 +352,9 @@ class ServeConfig:
             raise ValueError(f"drain_grace_s must be >= 0, got {self.drain_grace_s}")
         if self.retry_after_s < 0:
             raise ValueError(f"retry_after_s must be >= 0, got {self.retry_after_s}")
+        if self.socket_timeout_s <= 0:
+            raise ValueError(f"socket_timeout_s must be > 0, got {self.socket_timeout_s}")
+        if self.send_buffer_bytes is not None and self.send_buffer_bytes < 1:
+            raise ValueError(f"send_buffer_bytes must be >= 1 or None, got {self.send_buffer_bytes}")
+        if self.stall_timeout_s is not None and self.stall_timeout_s <= 0:
+            raise ValueError(f"stall_timeout_s must be > 0 or None, got {self.stall_timeout_s}")

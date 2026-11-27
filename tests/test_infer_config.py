@@ -65,11 +65,20 @@ def test_engine_config_accepts_every_power_of_two_block_size(block_size):
         {"request_timeout_s": 0},
         {"drain_grace_s": -1},
         {"retry_after_s": -1},
+        {"socket_timeout_s": 0},
+        {"stall_timeout_s": 0},
+        {"stall_timeout_s": -1.0},
+        {"send_buffer_bytes": 0},
     ],
 )
 def test_serve_config_rejects_invalid_values(overrides):
     with pytest.raises(ValueError):
         ServeConfig(**overrides)
+
+
+def test_the_task_23_serve_knobs_default_to_the_task_18_behaviour():
+    d = ServeConfig()
+    assert (d.socket_timeout_s, d.stall_timeout_s, d.send_buffer_bytes) == (60.0, None, None)      # 60 s was the hard-coded timeout; no watchdog; OS buffers
 
 
 def test_serve_config_accepts_port_zero_for_an_ephemeral_port():
@@ -106,7 +115,8 @@ ENGINE_FIELD_OWNER = {
 }
 SERVE_FIELD_OWNER = {
 }
-WIRED_BY_SERVE = {"host", "port", "request_timeout_s", "drain_grace_s", "retry_after_s"}      # task 18: scripts/serve.py
+WIRED_BY_SERVE = {"host", "port", "request_timeout_s", "drain_grace_s", "retry_after_s",
+                  "socket_timeout_s", "stall_timeout_s", "send_buffer_bytes"}      # tasks 18 and 23: scripts/serve.py
 
 
 # Fields a script already exposes: the reachability test below reads them from the parser itself, so a new
@@ -159,8 +169,10 @@ def test_the_serve_fields_are_reachable_from_serve_py_and_reach_the_server():
     dests = {a.dest for a in build_parser()._actions}
     assert WIRED_BY_SERVE <= dests, sorted(WIRED_BY_SERVE - dests)
     sc = serve_config(build_parser().parse_args(["--checkpoint", "x", "--host", "0.0.0.0", "--port", "9", "--request-timeout-s", "7.5",
-                                                 "--drain-grace-s", "2", "--retry-after-s", "5"]))
+                                                 "--drain-grace-s", "2", "--retry-after-s", "5",
+                                                 "--socket-timeout-s", "9", "--stall-timeout-s", "30", "--send-buffer-bytes", "4096"]))
     assert (sc.host, sc.port, sc.request_timeout_s, sc.drain_grace_s, sc.retry_after_s) == ("0.0.0.0", 9, 7.5, 2.0, 5)
+    assert (sc.socket_timeout_s, sc.stall_timeout_s, sc.send_buffer_bytes) == (9.0, 30.0, 4096)
     assert serve_config(build_parser().parse_args(["--checkpoint", "x"])) == ServeConfig()     # no flag: the defaults, unchanged
     # and every engine knob is available to the server too (one flag set, shared with the benchmarks)
     assert WIRED_BY_BENCH_ENGINE <= dests
