@@ -1,6 +1,7 @@
 """The deployment spec (inference spec task 23, Requirement 13.4; journal 064).
 
-These manifests have never been applied to a cluster, so what can be checked is checked here: that they parse, that every
+The Deployment, Service, PodDisruptionBudget and HorizontalPodAutoscaler were accepted by a server-side dry run on a real API server
+(minikube), but no pod was ever started from them, so what can be checked offline is checked here: that they parse, that every
 flag in the container args is one `scripts/serve.py` accepts and parses to the `ServeConfig` the manifest's comments describe,
 that every metric an alert or the autoscaler names is one the server's `/metrics` page really exposes, and that the numbers
 that must agree with each other (the drain grace and the termination grace; the startup window and a model load) do.
@@ -156,3 +157,18 @@ def test_the_dockerfile_runs_serve_py_as_pid_one_so_sigterm_reaches_the_drain():
     assert 'ENTRYPOINT ["python", "scripts/serve.py"]' in text         # exec form: no shell between the signal and the process
     assert "USER serve" in text and "--no-dev" in text
     assert "checkpoint" in text.lower()                                 # and says why the weights are mounted, not baked in
+
+
+def test_the_dockerfile_copies_every_file_the_project_install_reads():
+    """Found by building the image: `uv sync` installs the project, hatchling reads the readme named in pyproject.toml, and the
+    first Dockerfile never copied it. `docker build --check` lints; it does not run the install."""
+    import re
+    import tomllib
+
+    text = (ROOT / "deploy" / "Dockerfile").read_text()
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    readme = project["project"]["readme"]
+    copied = {tok for m in re.findall(r"^COPY\s+(?!--from)(.+)$", text, re.M) for tok in m.split()[:-1]}
+    assert readme in copied, (readme, copied)
+    for pkg in project["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"]:
+        assert any(c.rstrip("/") == pkg for c in copied), (pkg, copied)             # the packages the wheel includes are in the image

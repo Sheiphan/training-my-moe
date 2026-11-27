@@ -711,7 +711,7 @@ L.append(dict(
 L.append(dict(
     n=23, slug="capacity-and-faults", task="23", entry="064", journal="064-capacity-overload-and-faults.md",
     math="064-capacity-overload-and-faults.md", verify="verify_064_capacity.py",
-    title="Capacity, overload and faults", date="2026-11-27", phase=6, tests=1596,
+    title="Capacity, overload and faults", date="2026-11-27", phase=6, tests=1597,
     question="How many replicas for thousands of users, from a curve I measured and not a guess? What does the server do when it is overloaded, and when something breaks?",
     headline="One laptop replica sustains 1.246 req/s inside the SLO; 3,000 users is 151 replicas, estimated. A bounded queue cut the admitted tail from 15.9 s to 2-3 s but never inside the 2 s SLO, and my prediction of why was wrong.",
     **{"try": "walk a latency curve to its sustainable rate and turn users into replicas"},
@@ -735,7 +735,7 @@ L.append(dict(
                                                ["a 20-block pool, eight requests", "11 preemptions, every request still correct, pool empty after"],
                                                ["a request past its 1 s deadline", "ended at 1.03 s; a neighbour was unharmed; pool empty"],
                                                ["a client that never reads", "not reproduced at this output size: the kernel buffered 463,730 bytes (6,320 with a 4 KB cap)"]]),
-            measured_note("journal 064 and math doc 064; one loaded laptop (MPS); the manifests in deploy/ were never applied to a cluster; nothing here speaks about a GPU.")),
+            measured_note("journal 064 and math doc 064; one loaded laptop (MPS); the manifests in deploy/ passed a server-side dry run on minikube but no pod was ever run from them; nothing here speaks about a GPU.")),
         sec("What went wrong",
             wrong(["<b>I contaminated a measurement</b> by running other things during the first sweep point: p99 TPOT 0.135 against a clean 0.089. I re-ran it quietly and kept both files.",
                    "<b>My first overload test was a burst</b> (400 req/s: five admitted, forty-three refused), not an overload.",

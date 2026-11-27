@@ -1,5 +1,5 @@
-# The inference server as a container (inference spec task 23, Requirement 13.4; journal 064). UNTESTED as a built image:
-# `docker build --check` lints it, nothing here has been built or run on a GPU node.
+# The inference server as a container (inference spec task 23, Requirement 13.4; journal 064). BUILT once (linux/arm64, 8.57 GB: the
+# lock file pulls the CUDA torch build), and its entrypoint ran (`--help`, non-root uid 10001). NOT run on a GPU node or in a cluster.
 #
 #   docker build -f deploy/Dockerfile -t qwenmoe-serve:dev .
 #   docker run --gpus all -p 8000:8000 -v /path/to/checkpoints:/models:ro qwenmoe-serve:dev \
@@ -14,6 +14,8 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock ./
 # dependencies first: this layer is rebuilt only when the lock file changes, not on every code edit
 RUN uv sync --frozen --no-dev --no-install-project
+# pyproject.toml names README.md as the package readme, so the project install fails without it (found by actually building)
+COPY README.md ./
 COPY qwenmoe ./qwenmoe
 COPY configs ./configs
 COPY scripts/serve.py scripts/bench_engine.py ./scripts/

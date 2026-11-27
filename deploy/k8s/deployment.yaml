@@ -1,6 +1,7 @@
 # Inference server Deployment (inference spec task 23, Requirement 13.4; journal 064).
-# UNTESTED on a cluster: parsed and cross-checked against serve.py's flags and the metrics page by tests/test_deploy_manifests.py,
-# client-side dry-run only. Nothing here has been applied.
+# VALIDATED: a server-side dry run on a real API server (minikube, Kubernetes 1.34) accepted it, and tests/test_deploy_manifests.py cross-checks it against serve.py's
+# flags and the metrics page. NOT RUN: no pod was ever started from it (the attempt stopped when Docker Desktop's storage began
+# returning I/O errors while the 8.5 GB image was loaded into minikube), so the probe, rolling-update and drain behaviour is unobserved.
 #
 # Three probes, three different questions (see docs/runbook-inference-serving.md):
 #   startupProbe   /readyz   "has the model finished loading?"  Allowed to fail for up to 15 minutes, and while it has not

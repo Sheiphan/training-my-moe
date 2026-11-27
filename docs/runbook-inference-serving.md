@@ -3,7 +3,7 @@
 > Inference spec task 23, Requirement 13.3; journal [064](../journey_of_a_model/inference-engineering/064-capacity-overload-and-faults.md).
 > Every behaviour below was **measured** by `scripts/load_test.py faults` on one laptop (300M model, MPS) or asserted by
 > `tests/test_faults.py`; the alert thresholds and the Kubernetes behaviour are **not measured**: the manifests in
-> [`deploy/k8s/`](../deploy/k8s/) have never been applied to a cluster. Where a step says "the kubelet restarts the pod", that is what
+> [`deploy/k8s/`](../deploy/k8s/) were accepted by a server-side dry run on a real API server (minikube) but no pod was ever run from them. Where a step says "the kubelet restarts the pod", that is what
 > the manifest asks for, not something that was seen happen.
 
 ## What the server is, in four sentences
