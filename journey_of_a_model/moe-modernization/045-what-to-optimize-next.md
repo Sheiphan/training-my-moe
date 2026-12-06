@@ -5,6 +5,10 @@
 > **Full derivation:** [`docs/math/moe-modernization/044-mfu-and-the-roofline.md`](../../docs/math/moe-modernization/044-mfu-and-the-roofline.md) (Parts 4–6) —
 > the roofline, the capacity-factor tail and the dense-expert trade, recomputed and verified.
 
+> **Not acted on, 2026-12-06.** This entry works out what would make a full-budget training run of the 300M MoE (2.69B tokens) cheaper, and in what order. That run is not
+> going ahead: the model is not trained further (`.kiro/specs/inference-engineering/`, "Plan revision, 2026-12-06"), so the optimizations below were not pursued. The
+> analysis is unchanged and still holds as what 044's profile implies.
+
 > **This entry ships no code.** It is the decision record for what entry 044's
 > profile implies, written before the work rather than after it. Every figure
 > is labelled **measured** (from 044's H100 session) or **estimated**

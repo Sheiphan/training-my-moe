@@ -19,11 +19,17 @@ PHASES = {
 }
 
 UPCOMING = [
-    (19, "[GPU] The engine on CUDA, and an open engine as the baseline", "Needs a rented GPU. The scripts for the session are written and rehearsed on a laptop (journal 065); no number from a real accelerator exists yet."),
+    (19, "[GPU] The engine on CUDA, and an open engine as the baseline", "Needs a rented GPU. Since the 2026-12-06 plan revision the comparison is dense Qwen3-1.7B in all three engines (ours, vLLM, SGLang), from one downloaded folder. The scripts for the session are written and rehearsed on a laptop with that model (journal 065); no number from a real accelerator exists yet."),
     (20, "Checkpoint", "Suite green; the comparison entry reviewed for any number I cannot trace."),
     (21, "[GPU] Tensor-parallel scaling", "Splitting one model across GPUs."),
     (22, "[GPU] Expert parallelism and disaggregation", "Putting experts on different GPUs; separating prefill from decode."),
     (24, "Capstone report", "The whole study, written up."),
+    (25, "Choose the MoE and check the machine", "Phase 6, a real pretrained MoE: read each candidate's config before any code, and the free disk before any download."),
+    (26, "MoE importer and the model knobs it needs", "A second family in the importer; each architecture gap becomes an off-by-default knob."),
+    (27, "The real MoE through the engine", "The MoE as a model axis of the engine matrix, and parity with the reference implementation on real weights."),
+    (28, "MoE inference behaviour on real routing", "Experts touched, imbalance and the gather crossover, again, with a trained router."),
+    (29, "[GPU] MoE on the GPU and against the open engines", "The same MoE weights in our engine, vLLM and SGLang; dense against MoE on equal hardware."),
+    (30, "MoE phase closing entry", "Dense against MoE serving, and what was not measured."),
 ]
 
 L = []
