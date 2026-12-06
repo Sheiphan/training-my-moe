@@ -59,7 +59,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--checkpoint", type=Path, default=None, help="one of our own checkpoints")
     p.add_argument("--hf-dir", type=Path, default=None,
-                   help="a downloaded dense Qwen3 folder instead (needs `--group realmodel`); runs in fp32")
+                   help="a downloaded dense Qwen3 folder instead (needs `--group realmodel`)")
+    p.add_argument("--max-seq-len", type=int, default=4096, help="context cap for --hf-dir")
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--workload", type=Path, default=None, help="a workload.json; omit to build a closed-loop one")
     p.add_argument("--prompt-len", type=int, default=64)
@@ -98,7 +99,7 @@ def main() -> None:
     if args.hf_dir is not None:
         from qwenmoe.infer.hf_import import load_qwen3
 
-        model, tokenizer = load_qwen3(args.hf_dir)
+        model, tokenizer = load_qwen3(args.hf_dir, max_seq_len=args.max_seq_len)
         checkpoint = {"step": None, "model_config": model.config, "hf_dir": str(args.hf_dir)}
     else:
         checkpoint = load_checkpoint(args.checkpoint)

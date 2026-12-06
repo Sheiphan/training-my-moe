@@ -20,11 +20,16 @@ from scripts.gpu_session import Step, build_parser, engine_steps, main, ours_ste
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def args_for(tmp_path, *extra, stage="ours"):
+def args_for(tmp_path, *extra, stage="ours", source=("--checkpoint", "ck.pt")):
     base = ["--name", "s", "--out-root", str(tmp_path)]
     if stage == "ours":
-        return build_parser().parse_args(["ours", *base, "--checkpoint", "ck.pt", *extra])
-    return build_parser().parse_args(["engine", *base, "--target", "vllm", "--url", "http://127.0.0.1:8000", "--model", "m", "--tokenizer-json", "t.json", *extra])
+        return build_parser().parse_args(["ours", *base, *source, *extra])
+    return build_parser().parse_args(["engine", *base, "--target", "vllm", "--url", "http://127.0.0.1:8000", "--model", "m",
+                                      *(source if source[0] != "--checkpoint" else ("--tokenizer-json", "t.json")), *extra])
+
+
+HF = ("--hf-dir", "models/q")
+BOTH = ("--hf-dir", "models/q", "--checkpoint", "ck.pt")
 
 
 # ---- the plan -------------------------------------------------------------------------------------------------------------
@@ -52,13 +57,73 @@ def test_every_server_is_replayed_with_the_same_workload_file(tmp_path):
     assert engine[0].name == "http_vllm_default" and engine[0].cmd[engine[0].cmd.index("--model") + 1] == "m"
 
 
+def flag_values(cmd, flag):
+    return [cmd[i + 1] for i, a in enumerate(cmd) if a == flag]
+
+
+def test_with_hf_dir_the_qwen3_folder_is_the_model_measured_and_the_checkpoint_is_only_checked(tmp_path):
+    steps = ours_steps(args_for(tmp_path, source=BOTH))
+    assert [s.name for s in steps[:3]] == ["smoke_tiny", "smoke_checkpoint", "smoke_hf"] and all(s.required for s in steps[:3])
+    assert flag_values(steps[1].cmd, "--checkpoint") == ["ck.pt"] and "--hf-dir" not in steps[1].cmd       # the 300M model: correctness only
+    for s in steps[2:]:
+        cmds = [s.cmd] + ([s.server] if s.server else [])
+        for cmd in cmds:
+            assert "--checkpoint" not in cmd, s.name                    # nothing measured is the 300M model
+        if not s.name.startswith("hardware") and not s.name.startswith("http_ours"):
+            assert flag_values(s.cmd, "--hf-dir") == ["models/q"], s.name
+        if s.server:
+            assert flag_values(s.server, "--hf-dir") == ["models/q"], s.name
+    assert not any(s.name.startswith("hardware") and "--hf-dir" in s.cmd for s in steps)                 # a bandwidth test has no model
+
+
+def test_with_hf_dir_alone_there_is_no_checkpoint_step_and_replay_uses_the_folders_tokenizer(tmp_path):
+    steps = ours_steps(args_for(tmp_path, source=HF))
+    names = [s.name for s in steps]
+    assert "smoke_checkpoint" not in names and names[:2] == ["smoke_tiny", "smoke_hf"]
+    replays = [s.cmd for s in steps if s.server]
+    assert replays and all(flag_values(c, "--tokenizer-json") == [str(Path("models/q") / "tokenizer.json")] and "--checkpoint" not in c for c in replays)
+    ours_tok = flag_values(replays[0], "--tokenizer-json")
+    engine = engine_steps(args_for(tmp_path, stage="engine", source=HF))[0].cmd
+    assert flag_values(engine, "--tokenizer-json") == ours_tok          # the three engines are fed the same token ids
+
+
+def test_the_context_cap_is_the_same_everywhere_and_fits_the_block_pool(tmp_path):
+    from qwenmoe.infer.engine import EngineConfig
+
+    a = args_for(tmp_path, "--max-seq-len", "512", source=HF)
+    for s in ours_steps(a):
+        for cmd in [s.cmd] + ([s.server] if s.server else []):
+            if "--hf-dir" in cmd and Path(cmd[1]).name != "gpu_smoke.py":     # every command that loads the Qwen3 folder to serve or measure
+                assert flag_values(cmd, "--max-seq-len") == ["512"], s.name
+    d = args_for(tmp_path, source=HF)                                  # the defaults: one full sequence must fit in the pool
+    assert d.num_blocks * EngineConfig().block_size >= d.max_seq_len
+
+
+def test_the_correctness_check_keeps_its_own_small_context_cap(tmp_path):
+    """Measured on the rehearsal: at a cap of 512 the check's tight pool never overflowed on Qwen3's short prompts, so two rows were `not_exercised`
+    and the session stopped. The check must not inherit the (large) serving cap."""
+    from scripts import gpu_smoke
+
+    smoke = next(s for s in ours_steps(args_for(tmp_path, "--max-seq-len", "4096", source=HF)) if s.name == "smoke_hf")
+    assert "--max-seq-len" not in smoke.cmd
+    assert gpu_smoke.build_parser().parse_args(["--hf-dir", "x"]).max_seq_len == 128
+
+
+def test_a_session_needs_a_model_and_a_hf_dir_for_the_engine_stage_is_accepted(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        main(["ours", "--name", "s", "--out-root", str(tmp_path), "--dry-run"])
+    assert "--hf-dir" in capsys.readouterr().err
+    assert main(["ours", "--name", "s", "--out-root", str(tmp_path), "--hf-dir", "models/q", "--dry-run"]) == 0
+
+
 def flags_of(script: str, module: bool = False) -> str:
     cmd = [sys.executable, "-m", script] if module else [sys.executable, str(ROOT / "scripts" / script)]
     return subprocess.run(cmd + ["--help"], capture_output=True, text=True, cwd=ROOT, check=True).stdout
 
 
 def test_every_flag_the_session_passes_exists_in_the_script_it_is_passed_to(tmp_path):
-    steps = ours_steps(args_for(tmp_path)) + ours_steps(args_for(tmp_path, "--quick")) + engine_steps(args_for(tmp_path, stage="engine"))
+    steps = (ours_steps(args_for(tmp_path)) + ours_steps(args_for(tmp_path, "--quick")) + engine_steps(args_for(tmp_path, stage="engine"))
+             + ours_steps(args_for(tmp_path, source=BOTH)) + ours_steps(args_for(tmp_path, "--quick", source=HF)) + engine_steps(args_for(tmp_path, stage="engine", source=HF)))
     commands = [s.cmd for s in steps] + [s.server for s in steps if s.server]
     help_text: dict[str, str] = {}
     for cmd in commands:
@@ -76,8 +141,8 @@ def test_the_planned_commands_parse_with_the_scripts_own_parsers(tmp_path):
     from scripts import bench_engine, gpu_smoke, replay, serve
 
     parsers = {"gpu_smoke.py": gpu_smoke.build_parser, "bench_engine.py": bench_engine.build_parser, "serve.py": serve.build_parser, "replay.py": replay.build_parser}
-    for quick in ((), ("--quick",)):
-        for s in ours_steps(args_for(tmp_path, *quick)):
+    for quick, source in [((), ("--checkpoint", "ck.pt")), (("--quick",), ("--checkpoint", "ck.pt")), ((), BOTH), (("--quick",), HF)]:
+        for s in ours_steps(args_for(tmp_path, *quick, source=source)):
             for cmd in [s.cmd] + ([s.server] if s.server else []):
                 name = Path(cmd[1]).name
                 if name in parsers:

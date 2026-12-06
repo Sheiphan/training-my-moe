@@ -1,18 +1,21 @@
 #!/usr/bin/env python
 """Everything to run on a rented GPU, in order, resumable, with the record each result needs (journal 065; runbook docs/runbook-gpu-session.md).
 
-    # 1. this repository's engine: the correctness check, then the measurements (tasks 5 [GPU] and 19, our half)
-    uv run python scripts/gpu_session.py ours --checkpoint runs/fineweb_300m/checkpoints/latest.pt --name h100
+    # 1. this repository's engine: the correctness check, then the measurements (tasks 5 [GPU] and 19, our half).
+    #    --hf-dir is the model measured and compared (dense Qwen3-1.7B, the same folder vLLM and SGLang serve);
+    #    --checkpoint, if also given, is the 300M correctness model: checked, never measured.
+    uv run --group realmodel python scripts/gpu_session.py ours --hf-dir models/qwen3-1.7b \\
+        --checkpoint runs/fineweb_300m/checkpoints/step_1231.pt --name h100
 
-    # 2. an open engine already serving (start it with scripts/gpu/serve_vllm.sh or serve_sglang.sh), same workload file
+    # 2. an open engine already serving the SAME folder (scripts/gpu/serve_engine.sh), same workload file
     uv run --group realmodel python scripts/gpu_session.py engine --name h100 --target vllm --url http://127.0.0.1:8000 \\
-        --model deepseek-ai/DeepSeek-V2-Lite --tokenizer-json <model folder>/tokenizer.json --meta runs/gpu/h100/vllm_meta.json
+        --model <name from /v1/models> --hf-dir models/qwen3-1.7b --meta runs/gpu/h100/vllm_meta.json
 
     # 3. one archive to copy home
     uv run python scripts/gpu_session.py collect --name h100
 
     # rehearse the whole of step 1 on a laptop first (small sizes; proves the commands run, not what a GPU will measure)
-    uv run python scripts/gpu_session.py ours --checkpoint <ckpt> --device mps --quick --name rehearsal
+    uv run --group realmodel python scripts/gpu_session.py ours --hf-dir <Qwen3-1.7B folder> --checkpoint <ckpt> --device mps --quick --max-seq-len 512 --name rehearsal
 
 Order matters because the meter is running. The correctness check comes first and **stops the session if it fails**: a wrong
 fast answer is not a result. Each step's output, log, command and duration are written as it finishes to
@@ -77,17 +80,36 @@ def engine_flags(args) -> list[str]:
     return ["--max-num-seqs", str(args.max_num_seqs), "--num-blocks", str(args.num_blocks), "--max-num-batched-tokens", str(args.max_num_batched_tokens)]
 
 
+def model_args(args) -> list[str]:
+    """The model every measurement uses: the Qwen3 folder if given (the one compared with vLLM and SGLang), else the checkpoint."""
+    if args.hf_dir is not None:
+        return ["--hf-dir", str(args.hf_dir)]
+    return ["--checkpoint", str(args.checkpoint)]
+
+
+def tokenizer_args(args) -> list[str]:
+    """Where replay.py gets the tokenizer that turns the workload's lengths into token ids."""
+    if args.hf_dir is not None:
+        return ["--tokenizer-json", str(Path(args.hf_dir) / "tokenizer.json")]
+    return ["--checkpoint", str(args.checkpoint)]
+
+
 def ours_steps(args) -> list[Step]:
     d = session_dir(args)
     dev = args.device
-    ck = args.checkpoint
+    model = model_args(args)
+    ctx = ["--max-seq-len", str(args.max_seq_len)] if args.hf_dir is not None else []     # the serving cap; a checkpoint carries its own
     rates = args.rates or ([1, 3] if args.quick else [1, 2, 4, 8, 16, 32])
     steps = [
         Step("smoke_tiny", py("gpu_smoke.py", "--tiny", "--device", dev, "--require-device", "--output", d / "smoke_tiny.json"), required=True,
              outputs=[d / "smoke_tiny.json"]),
-        Step("smoke_checkpoint", py("gpu_smoke.py", "--checkpoint", ck, "--device", dev, "--require-device", "--dtype", *args.dtypes,
-                                    "--output", d / "smoke_checkpoint.json"), required=True, outputs=[d / "smoke_checkpoint.json"]),
     ]
+    if args.checkpoint is not None:                 # the 300M model: correctness only, and also when it is not the model measured
+        steps.append(Step("smoke_checkpoint", py("gpu_smoke.py", "--checkpoint", args.checkpoint, "--device", dev, "--require-device", "--dtype", *args.dtypes,
+                                                 "--output", d / "smoke_checkpoint.json"), required=True, outputs=[d / "smoke_checkpoint.json"]))
+    if args.hf_dir is not None:
+        steps.append(Step("smoke_hf", py("gpu_smoke.py", *model, "--device", dev, "--require-device", "--dtype", *args.dtypes,
+                                         "--output", d / "smoke_hf.json"), required=True, outputs=[d / "smoke_hf.json"]))
     for dtype in args.dtypes:
         hw = [sys.executable, "-m", "qwenmoe.infer.hardware", "--device", dev, "--dtype", dtype]
         if args.quick:
@@ -95,23 +117,23 @@ def ours_steps(args) -> list[Step]:
         steps.append(Step(f"hardware_{dtype}", hw, stdout_to=d / f"hardware_{dtype}.json", outputs=[d / f"hardware_{dtype}.json"]))
     for dtype in args.dtypes:
         out = d / f"profile_{dtype}.json"
-        steps.append(Step(f"profile_{dtype}", py("profile_decode.py", "--checkpoint", ck, "--device", dev, "--dtype", dtype,
+        steps.append(Step(f"profile_{dtype}", py("profile_decode.py", *model, *ctx, "--device", dev, "--dtype", dtype,
                                                  *(["--steps", 8, "--repeats", 2] if args.quick else []), "--output", out), outputs=[out]))
     for dtype in args.dtypes:
         out = d / f"generate_{dtype}"
-        steps.append(Step(f"generate_{dtype}", py("bench_infer.py", "--checkpoint", ck, "--device", dev, "--dtype", dtype, "--use-kv-cache",
+        steps.append(Step(f"generate_{dtype}", py("bench_infer.py", *model, *ctx, "--device", dev, "--dtype", dtype, "--use-kv-cache",
                                                  "--prompt-len", args.prompt_len, "--output-len", args.output_len,
                                                  "--n-requests", 6 if args.quick else 40, "--warmup-requests", 1 if args.quick else 4,
                                                  "--output-dir", out), outputs=[out / "results.jsonl"]))
     for dtype in args.dtypes:
         out = d / f"engine_inprocess_{dtype}.json"
-        steps.append(Step(f"engine_inprocess_{dtype}", py("bench_engine.py", "--checkpoint", ck, "--device", dev, "--dtype", dtype, "--workload", "task3",
+        steps.append(Step(f"engine_inprocess_{dtype}", py("bench_engine.py", *model, *ctx, "--device", dev, "--dtype", dtype, "--workload", "task3",
                                                          "--rates", *rates, "--n-requests", 8 if args.quick else 120, "--warmup-requests", 2 if args.quick else 10,
                                                          *(["--systems", "engine"] if args.quick else []), *engine_flags(args), "--output", out), outputs=[out]))
     for dtype in args.dtypes:
         out, meta = d / f"http_ours_{dtype}.json", d / f"ours_{dtype}_meta.json"
-        server = py("serve.py", "--checkpoint", ck, "--device", dev, "--dtype", dtype, "--port", args.port, *engine_flags(args))
-        steps.append(Step(f"http_ours_{dtype}", py("replay.py", "--url", f"http://127.0.0.1:{args.port}", "--target", "ours", "--checkpoint", ck,
+        server = py("serve.py", *model, *ctx, "--device", dev, "--dtype", dtype, "--port", args.port, *engine_flags(args))
+        steps.append(Step(f"http_ours_{dtype}", py("replay.py", "--url", f"http://127.0.0.1:{args.port}", "--target", "ours", *tokenizer_args(args),
                                                   "--workload", workload_file(args), "--rates", *rates, "--max-num-seqs", args.max_num_seqs, "--meta", meta,
                                                   *(["--cooldown-s", 0] if args.quick else []), "--output", out), server=server, outputs=[out]))
     return steps
@@ -124,7 +146,12 @@ def engine_steps(args) -> list[Step]:
     cmd = py("replay.py", "--url", args.url, "--target", args.target, "--workload", workload_file(args), "--rates", *rates, "--output", out)
     if args.model:
         cmd += ["--model", args.model]
-    cmd += ["--tokenizer-json", str(args.tokenizer_json)] if args.tokenizer_json else ["--checkpoint", str(args.checkpoint)]
+    if args.tokenizer_json:
+        cmd += ["--tokenizer-json", str(args.tokenizer_json)]
+    elif args.hf_dir:
+        cmd += ["--tokenizer-json", str(Path(args.hf_dir) / "tokenizer.json")]
+    else:
+        cmd += ["--checkpoint", str(args.checkpoint)]
     if args.meta:
         cmd += ["--meta", str(args.meta)]
     return [Step(f"http_{args.target}_{args.label}", cmd, outputs=[out])]
@@ -270,7 +297,11 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--output-len", type=int, default=48)
 
     ours = sub.add_parser("ours", parents=[common], help="the correctness check and this repository's measurements")
-    ours.add_argument("--checkpoint", type=Path, required=True)
+    ours.add_argument("--hf-dir", type=Path, default=None,
+                      help="a downloaded dense Qwen3 folder (needs `--group realmodel`): the model measured, and the one vLLM and SGLang serve")
+    ours.add_argument("--checkpoint", type=Path, default=None,
+                      help="one of our checkpoints: with --hf-dir it is only checked for correctness; alone it is the model measured")
+    ours.add_argument("--max-seq-len", type=int, default=4096, help="context cap for --hf-dir (the block pool must hold one full sequence)")
     ours.add_argument("--device", choices=["cuda", "mps", "cpu"], default="cuda")
     ours.add_argument("--dtypes", nargs="+", choices=["float32", "bfloat16"], default=["float32", "bfloat16"])
     ours.add_argument("--port", type=int, default=8765)
@@ -285,6 +316,7 @@ def build_parser() -> argparse.ArgumentParser:
     eng.add_argument("--model", default=None)
     src = eng.add_mutually_exclusive_group(required=True)
     src.add_argument("--tokenizer-json", type=Path)
+    src.add_argument("--hf-dir", type=Path, help="the folder the engine serves: its tokenizer.json is used")
     src.add_argument("--checkpoint", type=Path)
     eng.add_argument("--meta", type=Path, default=None)
 
@@ -295,7 +327,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    p = build_parser()
+    args = p.parse_args(argv)
+    if args.stage == "ours" and args.hf_dir is None and args.checkpoint is None:
+        p.error("give --hf-dir (the model to measure), --checkpoint (our 300M model), or both")
     if args.stage == "collect":
         return collect(args)
     return run_session(args, ours_steps(args) if args.stage == "ours" else engine_steps(args))

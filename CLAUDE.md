@@ -35,7 +35,7 @@ uv run python scripts/profile_decode.py --checkpoint <ckpt>                # whe
 uv run python scripts/serve.py --checkpoint <ckpt> --device mps --port 8000   # task 18: HTTP server; SIGTERM drains; task 23 adds --stall-timeout-s (watchdog), --socket-timeout-s, --send-buffer-bytes
 uv run pytest tests/test_engine_matrix.py -q                               # the engine == generate() across every configuration
 uv run python scripts/gpu_smoke.py --tiny --device mps                     # the same on this machine's device, float32 and bfloat16 (task 5/19 preparation)
-uv run python scripts/gpu_session.py ours --checkpoint <ckpt> --device mps --quick --name rehearsal   # the whole GPU session, small; docs/runbook-gpu-session.md
+uv run --group realmodel python scripts/gpu_session.py ours --hf-dir <Qwen3-1.7B folder> [--checkpoint <ckpt>] --device mps --quick --max-seq-len 512 --name rehearsal   # the whole GPU session, small (--hf-dir: the model measured and compared; --checkpoint: our 300M model, correctness only); docs/runbook-gpu-session.md
 uv run python scripts/watch_run.py runs/<name> [--once]       # health check of a live run's logs/train.jsonl
 ```
 

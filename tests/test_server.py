@@ -334,6 +334,9 @@ def test_malformed_stream_options_are_rejected(make, options):
     run = make()
     status, _, out = run.post({"prompt": "the", "max_tokens": 3, "stream": True, "stream_options": options})
     assert status == 400 and out["error"]["param"] == "stream_options"
+    deadline = time.monotonic() + 5.0                  # the handler releases its slot just after it sends the 400: poll, do not race it
+    while (run.server._inflight or run.server.engine.pool.n_used) and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert run.server._inflight == 0 and run.server.engine.pool.n_used == 0
 
 

@@ -101,6 +101,17 @@ To compare like with like, this server now honours `stream_options.include_usage
 
 **Rehearsal (measured, MPS, `--quick`):** 12/12 steps, 10.8 minutes, of which the checkpoint correctness check was 230 s (it computes a float32 forward for every prefix the engine reads; on this laptop each new shape is also compiled).
 
+## 7. Update, 2026-12-06: the session now runs Qwen3-1.7B (plan revision, dense first)
+
+The plan changed after this entry was written: the 300M MoE is not trained further, and the comparison in task 19 is **dense Qwen3-1.7B in all three engines**, from one downloaded folder. What changed in the tooling:
+
+- [`gpu_session.py ours`](../../scripts/gpu_session.py) takes `--hf-dir` (the model measured: profile, `generate()`, in-process engine, HTTP server and the replay client's tokenizer) and `--max-seq-len` (the serving cap). `--checkpoint` may still be given beside it: the 300M model is then **checked for correctness and never measured**. `--checkpoint` alone behaves as before. `gpu_session.py engine --hf-dir` takes the same folder's `tokenizer.json`, so the three engines receive the same token ids. `profile_decode.py` and `bench_infer.py` gained `--max-seq-len`.
+- [`docs/runbook-gpu-session.md`](../../docs/runbook-gpu-session.md) is rewritten for that comparison: the download, the equal-footing flags (bfloat16, a 4096 context, 64 sequences; **flag names for vLLM and SGLang are from memory, not checked on a machine**), derived memory figures (4.06 GB of bf16 weights, 112 KiB of KV cache per token), and a new apples-to-oranges list with prefix-cache defaults on it.
+- **The rehearsal found a defect in the correctness check, on the first Qwen3 run.** `smoke_hf` failed with two rows `not_exercised`: the check sizes its tight pool from the model's context cap, and at the cap of 512 that the session passed, eight Qwen3 prompts of 10 to 23 tokens plus 24 new ones never overflowed it, so preemption never happened and the "pass" proved nothing. **Measured** on float32 (MPS): cap 512 leaves `tight pool` and the combined row idle; cap 256 exercises preemption but leaves the combined row's prefix reuse at 0 hits (all eight requests are admitted at once, and the 22-token shared opening is one 16-token block); cap 128 (4-token blocks) exercises every row. [`gpu_smoke.py`](../../scripts/gpu_smoke.py) now defaults to 128 for `--hf-dir` and the session no longer hands it the serving cap. The check refusing a pass it could not justify is the design working; the cause of the idle rows (the prompts are short for this tokenizer, the cap is large) was found by measuring it, not by reading the code.
+- **Limit that follows:** the Qwen3 correctness check runs at a 128-token cap with 4-token blocks, not the 16-token blocks and 4096 cap of the serving steps. The 16-token-block engine is covered by the tiny and 300M rows, not by a Qwen3 row.
+
+**Rehearsal, Qwen3-1.7B (measured, MPS, `--quick`):** 13/13 steps, 10.4 minutes of step time (smoke 58 s tiny, 179 s for the 300M checkpoint, 181 s Qwen3; the measurements a few seconds to 39 s each). The two Qwen3 smoke runs passed (float32: every row exercised; bfloat16: every exact row `within_precision`; engine error against float32 between 1.31 and 1.87 logits, the plain model's own 1.33, so the allowance of twice that, 2.66, was not reached; 5 to 7 of 8 requests token-for-token equal to `generate()`, which in bf16 is not expected to be 8 of 8, see section 3). The HTTP replays admitted 12/12 requests with no `usage_missing` and no `wrong_length`; the client warned, correctly, that 12 requests make the "p99" a maximum. **These numbers prove the commands run. They are not results and say nothing about a GPU.**
+
 ## What went wrong along the way
 
 - **My first bf16 check agreed with itself.** "Engine equals `generate()` in bf16" passed on a tiny model for 8 tokens and told me nothing about the shared buffer.
@@ -123,7 +134,7 @@ To compare like with like, this server now honours `stream_options.include_usage
 - **Tasks 21–22 (tensor and expert parallelism, disaggregation) are not prepared** beyond passing flags through to the engines.
 - **The rounded-frequency measurement is Qwen3 on MPS**, six long windows; the long-position comparison is not resolved by that sample.
 - **The loss-free router bias** (a buffer in some of our model variants) is still converted by a dtype move; it is part of the saved weights and was left as it is.
-- **Part B (Qwen3) of the session** is not in the session runner; `gpu_smoke.py --hf-dir` and the benchmarks take it by hand.
+- **Part B (Qwen3)** was not in the session runner when this entry was written; it is now (section 7).
 
 ## Questions that might come to mind
 

@@ -146,6 +146,7 @@ def main() -> None:
     p.add_argument("--checkpoint", type=Path, default=None, help="one of our own checkpoints")
     p.add_argument("--hf-dir", type=Path, default=None,
                    help="a downloaded dense Qwen3 folder instead (needs `--group realmodel`)")
+    p.add_argument("--max-seq-len", type=int, default=4096, help="context cap for --hf-dir")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
     add_dtype_flag(p)
     p.add_argument("--prompt-len", type=int, default=64)
@@ -160,7 +161,7 @@ def main() -> None:
     if args.hf_dir is not None:
         from qwenmoe.infer.hf_import import load_qwen3
 
-        model, tok = load_qwen3(args.hf_dir)
+        model, tok = load_qwen3(args.hf_dir, max_seq_len=args.max_seq_len)
         ck = {"model_config": model.config}
     else:
         ck = load_checkpoint(args.checkpoint)

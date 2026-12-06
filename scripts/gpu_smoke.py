@@ -32,7 +32,10 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--tiny", action="store_true", help="a small random model built here: checks the kernels, not your checkpoint")
     src.add_argument("--checkpoint", type=Path)
     src.add_argument("--hf-dir", type=Path)
-    p.add_argument("--max-seq-len", type=int, default=512, help="context cap for --hf-dir")
+    p.add_argument("--max-seq-len", type=int, default=128,
+                   help="context cap for --hf-dir. SMALL ON PURPOSE: the check sizes its tight pool from this cap, and at 512 or more eight short "
+                        "prompts never overflow it, so preemption and prefix reuse are `not_exercised` (measured on Qwen3-1.7B: 512 fails, 256 "
+                        "leaves the combined row idle, 128 exercises every row). The serving cap is a different, larger number")
     p.add_argument("--device", choices=["auto", "cuda", "mps", "cpu"], default="auto")
     p.add_argument("--require-device", action="store_true", help="fail if the asked-for device is not available (no silent CPU fallback)")
     p.add_argument("--dtype", nargs="+", choices=list(DTYPES), default=list(DTYPES))

@@ -3,11 +3,13 @@
 # NOT yet run: the install and launch commands follow each project's documentation as of 2026-11-27 and must be checked
 # against `--help` on the machine.
 #
-#   bash scripts/gpu/serve_engine.sh vllm   deepseek-ai/DeepSeek-V2-Lite runs/gpu/<name> [extra server flags...]
-#   bash scripts/gpu/serve_engine.sh sglang deepseek-ai/DeepSeek-V2-Lite runs/gpu/<name> --tp 2
+#   bash scripts/gpu/serve_engine.sh vllm   models/qwen3-1.7b runs/gpu/<name> [extra server flags...]
+#   bash scripts/gpu/serve_engine.sh sglang models/qwen3-1.7b runs/gpu/<name> --tp 2
 #
+# The model is the SAME downloaded Qwen3-1.7B folder that `gpu_session.py ours --hf-dir` loads (plan revision 2026-12-06),
+# so model, weights and tokenizer are equal across the three engines. Any other model (a Phase 6 MoE) is a path or a hub name.
+# --trust-remote-code is kept from the first draft; Qwen3 does not need it.
 # Environment: PORT (default 8000 for vllm, 30000 for sglang), VENVS (default .venvs).
-# The model card of DeepSeek-V2-Lite asks for a GPU with 40 GB for bfloat16 inference.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [ $# -lt 3 ]; then sed -n '2,12p' "$0" >&2; exit 2; fi
