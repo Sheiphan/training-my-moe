@@ -1,13 +1,13 @@
 # 066 — Choosing the real MoE: four configs read, one chosen, and three things the plan did not know
 
-**Type:** plan / decision (task 25 of `.kiro/specs/inference-engineering/`, Phase 6; follow-up to [065](065-preparing-for-the-gpu.md)). **This entry ships no code under `qwenmoe/`, `scripts/` or `tests/`.** It adds one evidence folder, [`journey_of_a_model/figures/066/`](../figures/066/) (four `config.json` copies, `hub_facts.json`, and a script that re-derives every number below). **Nothing was downloaded except those small files; no weights, no GPU.** · **Date:** 2026-12-06
+**Type:** plan / decision, revised the same day after the user pointed out the first choice needed an 80 GB card (task 25 of `.kiro/specs/inference-engineering/`, Phase 6; follow-up to [065](065-preparing-for-the-gpu.md)). **This entry ships no code under `qwenmoe/`, `scripts/` or `tests/`.** It adds one evidence folder, [`journey_of_a_model/figures/066/`](../figures/066/) (four `config.json` copies, `hub_facts.json`, and a script that re-derives every number below). **Nothing was downloaded except those small files; no weights, no GPU.** · **Date:** 2026-12-06
 
 ## TL;DR
 
 - **The question.** Phase 6 brings a *trained* mixture-of-experts through our engine. Which one, on which machine, and what does our model code lack to hold it? The plan's candidate table was written from memory; this entry replaces it with facts read from each model's `config.json`, its checkpoint index, the installed `transformers` 5.24.1 modelling code, and our own code.
-- **Chosen for the GPU: Qwen3-30B-A3B.** It needs **one** new model knob (a head width that is not `d_model / n_heads`: 32 heads × 128 = 4096 against `d_model` 2048). Everything else it uses already exists in our code: softmax router with renormalised top-k, per-head QK-norm, no shared experts, per-expert tensors whose names map one-to-one. Its `tokenizer.json` is **byte-identical** (same sha256) to the dense Qwen3-1.7B's, so one workload file serves the dense and the MoE comparison.
-- **Optional laptop model: Granite-3.0-1B-A400M.** The only candidate whose real weights fit this laptop in float32 (5.16 GiB on disk), so the only one that allows a tight-tolerance parity check on real trained routing before spending GPU money. Cost: four scalar knobs and a split of its fused expert tensors. It is an add-on (called 26b below); dropping it loses nothing the GPU model needs.
-- **Ruled out:** DeepSeek-V2-Lite as the first model (it needs at least five model changes, including YaRN and a reworked MLA path; 29.26 GiB leaves 8.7 GiB of disk) and OLMoE (12.89 GiB on disk, and 25.78 GiB in float32, which is more than the 24 GiB of RAM).
+- **Chosen (revised the same day): Granite-3.0-1B-A400M, on this laptop.** My first recommendation was Qwen3-30B-A3B on a rented GPU. That assumed an 80 GB card nobody had priced or offered, and the model cannot load on this Mac. Granite is the only candidate whose real weights fit here in float32 (5.16 GiB on disk, about 10.1 GiB peak while loading, against 24 GiB of RAM), so tasks 26-28 need **no GPU at all**, including a tight-tolerance parity check on real trained routing. Cost: four scalar knobs (attention scale, embedding, residual and logits multipliers) and a split of its fused expert tensors.
+- **Granite is also the demonstration model for quantization** (see "Update" below): 90.5% of its weights are experts, the router is trained, and our int8/int4 code (journal 061) has so far only met an undertrained 300M router and dense Qwen3.
+- **Conditional, not chosen:** Qwen3-30B-A3B (needs one knob, a decoupled `head_dim`, and an 80 GB card; its tokenizer is byte-identical to the dense Qwen3-1.7B's) stays available if such a card is ever rented. OLMoE (three knobs; 12.89 GiB, so a 24 GB card or a stretch on this Mac) and DeepSeek-V2-Lite (five or more changes, 29.26 GiB) are not chosen.
 - **Three things the plan did not know, found by reading:** (1) the importer's loader would need about **170 GiB of host RAM** for Qwen3-30B-A3B (it reads the whole file, then builds an fp32 model) and must stream; (2) our expert dispatch copies expert weights every step, an **estimated 34.8 GiB per step with 16 tokens in flight**, 64% of the model, a first suspect for task 29; (3) a tiny random model saved by `transformers` has **exactly** the Hub's tensor names, so importer tests can use real file layouts with no download.
 - **Corrections to the plan's memory-based table:** Granite is stored in **fp32** (5.54 GB, not ~2.6 GB); OLMoE also needs a different RMSNorm epsilon; DeepSeek-V2-Lite multiplies its attention scale by 1.59 through YaRN.
 
@@ -133,17 +133,46 @@ Real routing is skewed, so the true `K` is smaller; this is an upper-leaning est
 | Qwen3-30B-A3B: needs decoupled `head_dim`; same family as the dense model | confirmed on both counts, plus: the tokenizer is byte-identical |
 | sizes ~60 / ~14 / ~31 GB | 61.07 / 13.84 / 31.41 GB (decimal), correct; they are 56.87 / 12.89 / 29.26 GiB |
 
+## Update, 2026-12-06 (later the same day): the 80 GB card is not on the table
+
+The first version of this entry chose Qwen3-30B-A3B for "the GPU". The user pointed out that they do not have an 80 GB card and that the model cannot load on this Mac. That was my gap: the plan said "rented GPU", and I picked a model that needs the most expensive class of card without pricing it or asking. The facts in sections 1-4 stand; the choice changes. Fit, from the weight sizes derived above (bf16 weights only, no KV cache or workspace):
+
+| model | weights | 24 GB card (~22.3 GiB) | 48 GB card (~44.7 GiB) | 80 GB card (~74.5 GiB) | this Mac (24 GiB RAM) |
+|---|---|---|---|---|---|
+| **Granite-3.0-1B-A400M** | 2.49 GiB bf16 (5.16 fp32 on disk) | yes | yes | yes | **yes, fp32** |
+| OLMoE-1B-7B | 12.89 GiB | yes | yes | yes | bf16 only, tight, unmeasured |
+| DeepSeek-V2-Lite | 29.26 GiB | no | yes | yes | no |
+| Qwen3-30B-A3B | 56.87 GiB | no | no | yes | no |
+
+**Decision (the user's):** Granite-3.0-1B-A400M is the real MoE. The user also said they believe it fits in their memory, which agrees with the derived 10.1 GiB loader peak (file 5.16 GiB plus an fp32 model of 4.97 GiB). That is arithmetic; it has not been run, because nothing is downloaded yet. Before the download, free disk is re-measured (38 GiB at the last check; Granite needs 5.16 GiB).
+
+**What Granite gives the study.** Real trained routing (32 experts, top-8, 24 layers) on the machine the work is done on; fp32 parity against `transformers` at a tight tolerance; every engine feature (paged cache, prefix cache, speculation, chunked prefill, the gather path) checked on real weights, with 429M active parameters so a run takes minutes, not hours. What it cannot give: anything about a model large enough to need several experts per device (expert parallelism stays estimated), or a CUDA number.
+
+**Quantization as the demonstration (future work, not started).** The code exists ([061](061-quantization.md)): weight-only int8 and int4, group 64, fp16 scales; it converts expert, shared-expert, attention and head weights and never the router, norms or embedding. Stored bytes per weight are `bits/8 + 2/64` (derived): int8 **1.03125**, int4 **0.53125**, against 4 for fp32. For Granite's 1,207,959,552 expert weights that is **4.500 GiB fp32 → 1.160 GiB int8 → 0.598 GiB int4** (derived; the whole-model number and the quality cost are to be measured). Three things only a trained MoE can show, each a measurement for later: (1) the quality cost on a trained model with the experts quantized; (2) how often quantizing the **router** would change a token's top-8 set (journal 061 measured 7.81% at int4 on our undertrained router; a trained one is unknown, and the router stays excluded in the converter either way); (3) whether quantization is still slower at this expert count, since `_stack_expert_weights` reads `QuantLinear.weight`, which **dequantizes to float32 every step** (so the estimate in finding (b) is an under-count for quantized experts; unmeasured). Earlier runs found every weight-quantized variant slower than fp32 (061); nothing here says Granite will differ.
+
+### What can be done later (noted at the user's request, none scheduled)
+
+1. **Quantize Granite** as the demonstration: bytes, quality on a trained MoE, the router top-8 flip rate, the int8 KV cache.
+2. **Stop dequantizing experts every step** (dequantize-once or a fused dequantize-matmul), to test whether quantized MoE can stop being slower.
+3. **Remove the per-step expert-weight copy** in `_stack_expert_weights`; profile first.
+4. **n-gram speculation on a real MoE** (Granite has no MTP heads).
+5. **A bigger real MoE if hardware appears:** OLMoE (24 GB card), DeepSeek-V2-Lite (48 GB), Qwen3-30B-A3B (80 GB).
+6. **Granite in vLLM and SGLang** on a rented GPU, if their versions support it (unchecked).
+
+The same list is in `tasks.md` after task 30.
+
 ## What this changes
 
-- **Task 26** imports Qwen3-MoE first (`head_dim` knob, streaming loader, refusals). Granite (26b, optional) and the other families are separate branches of the same importer, each with a name map, strict loading and refusals, as the design says.
-- **Task 27** runs the matrix on tiny random Qwen3-MoE models; real-weight parity for Qwen3-30B-A3B happens first thing in task 29's GPU session (it cannot fit this laptop). If 26b is done, real-weight fp32 parity on Granite happens on this laptop before then.
-- **Task 29** gets a named first suspect (expert stacking) and a memory budget (56.87 of ~74.5 GiB).
+- **Task 26** imports **Granite** (four scalar knobs, fused-expert split, the duplicate `lm_head` check, a streaming loader, refusals), tested first on tiny random Granite models saved by `transformers`, then on the real weights on this laptop. Other families (Qwen3-MoE with its `head_dim` knob, OLMoE, DeepSeek) would be separate branches of the same importer, each with a name map, strict loading and refusals; none is scheduled.
+- **Task 27** runs the matrix on tiny random Granite configs and then real-weight fp32 parity on this laptop.
+- **Task 29** (`[GPU]`) is no longer pinned to an 80 GB card. It needs a GPU only for CUDA numbers, and Granite fits the smallest rental. It keeps the named first suspect (expert stacking).
 - **design.md's candidate table** is superseded by section 1 above.
 
 ## What this rules out
 
+- **Qwen3-30B-A3B** (the first choice, withdrawn): needs an 80 GB card, which is not available, and cannot load here.
 - **DeepSeek-V2-Lite** stays the open engines' reference model but not ours first: five or more changes with the least-verified ones (YaRN, interleaved RoPE, MLA reshaping) all in one model, 29.26 GiB that nearly fills the disk, a non-Apache license. It remains task 29's optional extra.
-- **OLMoE** loses to Granite on the laptop (it cannot be held in fp32) and to Qwen3 on the GPU (three knobs against one, a different tokenizer).
+- **OLMoE** loses to Granite on the laptop (it cannot be held in fp32) and costs three knobs; it is the next candidate if a 24 GB card is rented.
 - **A fully trained-here MoE** was already out ([044](../moe-modernization/044-forty-five-minutes-on-a-real-h100.md), [045](../moe-modernization/045-what-to-optimize-next.md)).
 
 ## Tests
@@ -161,9 +190,9 @@ No code in `qwenmoe/`, `scripts/` or `tests/` changed, so the suite was **not re
 
 ## Questions that might come to mind
 
-**Why not pick the model with the fewest total changes, which is Qwen3?** That is what was picked. The question is the laptop model, and the reason to want one at all is risk: the first time the importer meets real weights should not be on a rented, hourly-billed GPU.
+**Why not the model with the fewest changes, Qwen3-30B-A3B?** It was the first choice and has one knob, but it needs an 80 GB card and cannot load on this Mac. Fewest changes does not matter if the model cannot be run.
 
-**Why Granite and not OLMoE for the laptop, when OLMoE's tensor names match Qwen3's?** Because OLMoE's weights do not fit in float32 (25.78 GiB against 24 GiB of RAM) and need three knobs, while Granite fits with room, costs four trivial scalars, and gives the only tight-tolerance real-weight check available here. The name-map overlap with Qwen3-MoE is covered by the tiny-random layout test instead.
+**Why Granite and not OLMoE?** OLMoE's weights do not fit in float32 (25.78 GiB against 24 GiB of RAM) and need three knobs, while Granite fits with room, costs four trivial scalars, and gives the only tight-tolerance real-weight check available on this machine.
 
 **Is "A3B" really 3 billion?** 3.35 billion by the derivation, 3.3B on the model card.
 

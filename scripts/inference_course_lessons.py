@@ -24,7 +24,7 @@ UPCOMING = [
     (21, "[GPU] Tensor-parallel scaling", "Splitting one model across GPUs."),
     (22, "[GPU] Expert parallelism and disaggregation", "Putting experts on different GPUs; separating prefill from decode."),
     (24, "Capstone report", "The whole study, written up."),
-    (25, "Choose the MoE and check the machine", "Decided 2026-12-06 (journal 066, no code): Qwen3-30B-A3B on the GPU (one new model knob: a head width not equal to d_model / n_heads; same tokenizer as the dense model), Granite-3.0-1B-A400M as an optional laptop model (the only candidate whose real weights fit in float32). Read from each config.json: the plan's table was wrong about Granite's file size (fp32, 5.16 GiB), and the loader would need about 170 GiB of host RAM for the 30B model."),
+    (25, "Choose the MoE and check the machine", "Decided 2026-12-06 (journal 066, no code): Granite-3.0-1B-A400M, on the laptop (its real weights fit in float32; four scalar model knobs and a fused-expert split). The first pick, Qwen3-30B-A3B, needed an 80 GB card and was withdrawn. Read from each config.json: the plan's table was wrong about Granite's file size (fp32, 5.16 GiB), and the loader must stream. Quantizing Granite is the planned demonstration."),
     (26, "MoE importer and the model knobs it needs", "A second family in the importer; each architecture gap becomes an off-by-default knob."),
     (27, "The real MoE through the engine", "The MoE as a model axis of the engine matrix, and parity with the reference implementation on real weights."),
     (28, "MoE inference behaviour on real routing", "Experts touched, imbalance and the gather crossover, again, with a trained router."),
