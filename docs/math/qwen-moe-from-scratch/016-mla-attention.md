@@ -16,7 +16,7 @@ opposite trade-off: **maximum detail, minimum summarising**. We
 
 1. fix one tiny, fully-written-out input and one tiny set of weights,
 2. push them through **every single line** of `MLAAttention.forward_with_trace`
-   (the explicit-math path in [`attention.py:434`](../../../qwenmoe/model/attention.py#L434)),
+   (the explicit-math path in [`attention.py:434`](../../../qwenmoe/model/attention.py#L440)),
 3. and for every operation — a projection, a reshape, a rotation, a
    softmax — first derive *why* it has the form it does, then **do the
    arithmetic on paper**, digit by digit, and check it against the real
@@ -177,11 +177,11 @@ behaviour of the component:
 | `mla_latent_dim`, $d_c$ | the compressed latent width | $2$ | **must be $< d$** for the compression to be real; $2$ keeps $W^{UK}$ an easy $8\times 2$ |
 | `rope_head_dim`, $d_h^R$ | decoupled-RoPE slice width, $d_h/2$ | $2$ | must be even for RoPE (it works in 2-D pairs); $2$ = exactly one pair |
 | `rope_theta`, $\theta$ | RoPE base frequency | $10000$ | project default; with $d_h^R = 2$ it collapses to a single frequency of exactly $1$ |
-| `positional_scheme` | — | `nope` | **ignored**: `MLAAttention` always runs its own decoupled RoPE (design.md's documented exception, [`attention.py:322`](../../../qwenmoe/model/attention.py#L322)) |
+| `positional_scheme` | — | `nope` | **ignored**: `MLAAttention` always runs its own decoupled RoPE (design.md's documented exception, [`attention.py:322`](../../../qwenmoe/model/attention.py#L328)) |
 | `n_kv_heads` | — | $2$ | `ModelConfig` requires a legal value, but `MLAAttention` never reads it — MLA has no GQA-style KV heads |
 
-**Why `head_dim` must be divisible by 4** ([`attention.py:338-343`](../../../qwenmoe/model/attention.py#L338)):
-`rope_head_dim = head_dim // 2` ([`attention.py:345`](../../../qwenmoe/model/attention.py#L345)),
+**Why `head_dim` must be divisible by 4** ([`attention.py:338-343`](../../../qwenmoe/model/attention.py#L344)):
+`rope_head_dim = head_dim // 2` ([`attention.py:345`](../../../qwenmoe/model/attention.py#L351)),
 and RoPE rotates *pairs* of dimensions, so `rope_head_dim` must itself be
 even. `head_dim` divisible by $4$ is exactly the condition that makes
 `head_dim // 2` even. This is **provable**, not a tuning choice.
@@ -205,7 +205,7 @@ only. `positions = [0, 1, 2]`.
 
 ### 1.4 The weights
 
-`MLAAttention.__init__` ([`attention.py:332-364`](../../../qwenmoe/model/attention.py#L332))
+`MLAAttention.__init__` ([`attention.py:332-364`](../../../qwenmoe/model/attention.py#L338))
 builds **seven** `nn.Linear` layers. A real model learns them; we pick
 fixed simple values.
 
@@ -275,11 +275,11 @@ heads — see [004 §Step 12](004-attention-gqa.md).)
 ## Part 2 — The forward pass, one operation at a time
 
 The path a real call takes is `MLAAttention.forward`
-([`attention.py:374`](../../../qwenmoe/model/attention.py#L374)), which ends
+([`attention.py:374`](../../../qwenmoe/model/attention.py#L380)), which ends
 in one fused `F.scaled_dot_product_attention`. To see the intermediates we
 follow the numerically-equivalent explicit path,
 `MLAAttention.forward_with_trace`
-([`attention.py:434`](../../../qwenmoe/model/attention.py#L434)); §Step 13
+([`attention.py:434`](../../../qwenmoe/model/attention.py#L440)); §Step 13
 shows the two agree to $6\times10^{-8}$ on this example.
 
 ```mermaid
@@ -315,7 +315,7 @@ flowchart TB
 
 ### Step 1 — Compress once: the latent $c^{KV}$
 
-Code ([`attention.py:450`](../../../qwenmoe/model/attention.py#L450)):
+Code ([`attention.py:450`](../../../qwenmoe/model/attention.py#L456)):
 
 ```python
 c_kv = self.w_dkv(x)
@@ -348,7 +348,7 @@ $$\texttt{c\_kv} = \begin{bmatrix} 1 & 0 \\ 0 & 1 \\ 1 & 1 \end{bmatrix}$$
 
 ### Step 2 — Up-project the key content, per head, from that latent
 
-Code ([`attention.py:451`](../../../qwenmoe/model/attention.py#L451)):
+Code ([`attention.py:451`](../../../qwenmoe/model/attention.py#L457)):
 
 ```python
 k_content = self.w_uk(c_kv).view(batch, seq_len, self.n_heads, self.head_dim).transpose(1, 2)
@@ -416,7 +416,7 @@ tokens 0 and 1 show the heads genuinely differ.)
 
 ### Step 3 — Up-project the value, per head, from the same latent
 
-Code ([`attention.py:452`](../../../qwenmoe/model/attention.py#L452)):
+Code ([`attention.py:452`](../../../qwenmoe/model/attention.py#L458)):
 
 ```python
 v = self.w_uv(c_kv).view(batch, seq_len, self.n_heads, self.head_dim).transpose(1, 2)
@@ -447,7 +447,7 @@ $$
 
 ### Step 4 — Query content (no compression on the query side)
 
-Code ([`attention.py:454`](../../../qwenmoe/model/attention.py#L454)):
+Code ([`attention.py:454`](../../../qwenmoe/model/attention.py#L460)):
 
 ```python
 q_content = self.w_q(x).view(batch, seq_len, self.n_heads, self.head_dim).transpose(1, 2)
@@ -459,7 +459,7 @@ shrinks *training* activation memory — the query is never cached, so it
 does nothing for the inference KV cache this component is about. This
 project projects the query straight from $x$ with one matrix $W_Q$,
 matching Requirement 12.4's "simplified" wording
-([`attention.py:354-355`](../../../qwenmoe/model/attention.py#L354)).
+([`attention.py:354-355`](../../../qwenmoe/model/attention.py#L360)).
 
 **Compute.** $q^C_i$ = column $i$ of $W_Q$. Columns:
 $W_{Q,:,0} = [1,0,1,0,\ 0,1,0,1]$, $W_{Q,:,1} = [0,1,0,1,\ 1,0,1,0]$,
@@ -478,7 +478,7 @@ $$
 
 ### Step 5 — The decoupled-RoPE slices, before rotation
 
-Code ([`attention.py:456-457`](../../../qwenmoe/model/attention.py#L456)):
+Code ([`attention.py:456-457`](../../../qwenmoe/model/attention.py#L462)):
 
 ```python
 q_rope = self.w_qr(x).view(batch, seq_len, self.n_heads, self.rope_head_dim).transpose(1, 2)
@@ -502,7 +502,7 @@ strongly* to weight positional agreement, so each needs its own slice.
 Caching consequence: one $k^R$ per token, not $H$ of them — which is why
 `kv_cache_elements_per_token` counts `mla_latent_dim + rope_head_dim`, not
 `mla_latent_dim + n_heads * rope_head_dim`
-([`attention.py:366-372`](../../../qwenmoe/model/attention.py#L366)).
+([`attention.py:366-372`](../../../qwenmoe/model/attention.py#L372)).
 
 **Compute.** Columns of $W^{QR}$:
 $W^{QR}_{:,0} = [1,0,\ 0,1]$, $W^{QR}_{:,1} = [1,0,\ 0,1]$,
@@ -524,7 +524,7 @@ $$
 
 ### Step 6 — Rotate the slices (and *why* decoupling is necessary)
 
-Code ([`attention.py:458`](../../../qwenmoe/model/attention.py#L458)):
+Code ([`attention.py:458`](../../../qwenmoe/model/attention.py#L464)):
 
 ```python
 q_rope, k_rope = self.rope.apply_to_qk(q_rope, k_rope, positions)
@@ -533,7 +533,7 @@ q_rope, k_rope = self.rope.apply_to_qk(q_rope, k_rope, positions)
 This calls the **exact same** `RotaryEmbedding` class task 3 already built
 and tested ([`positional.py:44-89`](../../../qwenmoe/model/positional.py#L44)),
 just constructed with `head_dim = rope_head_dim = 2` instead of the full
-head width ([`attention.py:362`](../../../qwenmoe/model/attention.py#L362)).
+head width ([`attention.py:362`](../../../qwenmoe/model/attention.py#L368)).
 
 #### 6a. Why the content key must *not* be rotated — full derivation
 
@@ -673,7 +673,7 @@ relative-position property, exact.**
 
 ### Step 7 — Broadcast the one shared key slice to every head
 
-Code ([`attention.py:460`](../../../qwenmoe/model/attention.py#L460)):
+Code ([`attention.py:460`](../../../qwenmoe/model/attention.py#L466)):
 
 ```python
 k_rope = k_rope.expand(-1, self.n_heads, -1, -1)
@@ -695,7 +695,7 @@ $$
 
 > **The fused path does this differently but equivalently.**
 > `MLAAttention.forward` expands `k_rope` the same way
-> ([`attention.py:404`](../../../qwenmoe/model/attention.py#L404)) — MLA does
+> ([`attention.py:404`](../../../qwenmoe/model/attention.py#L410)) — MLA does
 > not use SDPA's `enable_gqa`, because after concatenation every head has
 > its *own* full key; only the rope sub-slice was shared, and that sharing
 > is already resolved by the time SDPA sees `k`.
@@ -704,7 +704,7 @@ $$
 
 ### Step 8 — Concatenate content + rope, per head
 
-Code ([`attention.py:462-463`](../../../qwenmoe/model/attention.py#L462)):
+Code ([`attention.py:462-463`](../../../qwenmoe/model/attention.py#L468)):
 
 ```python
 q = torch.cat([q_content, q_rope], dim=-1)
@@ -753,7 +753,7 @@ $$
 
 ### Step 9 — Attention scores, scaled
 
-Code ([`attention.py:466`](../../../qwenmoe/model/attention.py#L466)):
+Code ([`attention.py:466`](../../../qwenmoe/model/attention.py#L472)):
 
 ```python
 scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim + self.rope_head_dim)
@@ -879,7 +879,7 @@ $q$ is exactly that wide.
   defaults its scale to $1/\sqrt{(\text{last dim of }q)}$, and MLA builds
   $q$ exactly $d_h + d_h^R$ wide, so the default already equals
   $1/\sqrt{d_h + d_h^R}$ with nothing to override
-  ([`attention.py:409-413`](../../../qwenmoe/model/attention.py#L409)). The
+  ([`attention.py:409-413`](../../../qwenmoe/model/attention.py#L415)). The
   decoupled dims are not strictly unit-variance (they are rotations of a
   projection), so this is a pragmatic choice, not a theorem.
 
@@ -889,7 +889,7 @@ $q$ is exactly that wide.
 
 ### Step 10 — Causal mask, then softmax
 
-Code ([`attention.py:468-474`](../../../qwenmoe/model/attention.py#L468)):
+Code ([`attention.py:468-474`](../../../qwenmoe/model/attention.py#L474)):
 
 ```python
 causal_mask = torch.triu(torch.full((seq_len, seq_len), float("-inf")), diagonal=1)
@@ -950,7 +950,7 @@ Every row sums to $1$; all six match the real `attn_scores_post_softmax`.
 
 ### Step 11 — Weighted sum with the values (content only)
 
-Code ([`attention.py:476`](../../../qwenmoe/model/attention.py#L476)):
+Code ([`attention.py:476`](../../../qwenmoe/model/attention.py#L482)):
 `out = probs @ v`. Per head, row $i$ of the output is
 $\sum_j p_{i,j}\,v_j$ — the attention-weighted average of the value
 vectors. **The rope slice never appears here**: $v$ is the pure
@@ -1011,7 +1011,7 @@ $$\text{out}^{(1)} = \begin{bmatrix}
 
 ### Step 12 — Concatenate the heads and project out
 
-Code ([`attention.py:478-479`](../../../qwenmoe/model/attention.py#L478)):
+Code ([`attention.py:478-479`](../../../qwenmoe/model/attention.py#L484)):
 
 ```python
 out = out.transpose(1, 2).contiguous().view(batch, seq_len, self.n_heads * self.head_dim)
@@ -1078,7 +1078,7 @@ atol=1e-5)`).
 | 12 | concat heads + $W_O$ | → `(1,3,8)` → `(1,3,8)` | `view` then $\cdot W_O^{\top}$ |
 
 **Fused path.** `MLAAttention.forward` replaces Steps 9–11 with one call
-([`attention.py:418`](../../../qwenmoe/model/attention.py#L418)):
+([`attention.py:418`](../../../qwenmoe/model/attention.py#L424)):
 
 ```python
 F.scaled_dot_product_attention(q, k, v, is_causal=True)
@@ -1102,7 +1102,7 @@ different order ([`attention.py:8-11`](../../../qwenmoe/model/attention.py#L8),
 ### 3.1 The KV cache, in numbers
 
 `MLAAttention.kv_cache_elements_per_token`
-([`attention.py:366-372`](../../../qwenmoe/model/attention.py#L366)) returns
+([`attention.py:366-372`](../../../qwenmoe/model/attention.py#L372)) returns
 what a real inference server would store **per token, per layer**:
 
 $$d_c + d_h^R = 2 + 2 = 4\ \text{floats.}$$
@@ -1150,7 +1150,7 @@ $d_c + d_h^R$-wide latent + shared rope key per token — the class
 `LatentKVCache` ([`kv_cache.py:63`](../../../qwenmoe/model/kv_cache.py#L63)),
 distinct from GQA's `LayerKVCache` which stores the full post-RoPE `k`/`v`
 — and still re-derives the per-head K/V from that latent each step
-([`attention.py:396-403`](../../../qwenmoe/model/attention.py#L396)). MLA
+([`attention.py:396-403`](../../../qwenmoe/model/attention.py#L402)). MLA
 trades a little arithmetic for a large *memory-bandwidth* saving. On a
 CPU-only toy this is invisible; on a real decode server it is the whole
 game.
@@ -1180,13 +1180,13 @@ game.
   unit-variance?** Because SDPA's default scale is
   $1/\sqrt{(\text{q's last dim})}$ and MLA makes `q` exactly $d_h + d_h^R$
   wide, so the default is used as-is with nothing to override
-  ([`attention.py:409-413`](../../../qwenmoe/model/attention.py#L409)). It is
+  ([`attention.py:409-413`](../../../qwenmoe/model/attention.py#L415)). It is
   a pragmatic implementation choice, marked as such in Step 9b — not a
   theorem like the pure-content $1/\sqrt{d_h}$ case.
 
 - **Does `positional_scheme="alibi"` (or `"nope"`) do anything here?** No.
   `MLAAttention` builds its *own* `RotaryEmbedding` in `__init__` and
-  always applies it ([`attention.py:322-324`](../../../qwenmoe/model/attention.py#L322)),
+  always applies it ([`attention.py:322-324`](../../../qwenmoe/model/attention.py#L328)),
   a deliberate documented exception. `test_mla.py::test_mla_ignores_positional_scheme_and_always_uses_decoupled_rope`
   pins this.
 
@@ -1306,7 +1306,7 @@ the running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| MLA: latent-compressed KV (alt. to GQA) | [016 · Step 1 — Compress once: the latent c^{KV}](016-mla-attention.md#step-1--compress-once-the-latent-ckv) | [journal 016](../../../journey_of_a_model/qwen-moe-from-scratch/016-mla-attention.md) | [`qwenmoe/model/attention.py:311`](../../../qwenmoe/model/attention.py#L311) |
+| MLA: latent-compressed KV (alt. to GQA) | [016 · Step 1 — Compress once: the latent c^{KV}](016-mla-attention.md#step-1--compress-once-the-latent-ckv) | [journal 016](../../../journey_of_a_model/qwen-moe-from-scratch/016-mla-attention.md) | [`qwenmoe/model/attention.py:317`](../../../qwenmoe/model/attention.py#L317) |
 
 **Verified by:** [`verify_016_mla_attention.py`](verify_016_mla_attention.py) (`uv run python docs/math/qwen-moe-from-scratch/verify_016_mla_attention.py`); latest results in [verify-status.md](../verify-status.md).
 

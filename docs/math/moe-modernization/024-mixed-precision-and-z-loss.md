@@ -393,7 +393,7 @@ Reading this top to bottom as a **dtype ledger** (the same discipline as
    of what fed it.
 4. **`attn`** (the whole `Attention.forward` return) — bf16, since it
    ends in `w_o`.
-5. **`x = x + attn_out`** (the residual add, [`block.py:41`](../../../qwenmoe/model/block.py#L41))
+5. **`x = x + attn_out`** (the residual add, [`block.py:41`](../../../qwenmoe/model/block.py#L44))
    — this is `fp32 + bf16`. Elementwise `add` is not on autocast's list
    either, so it follows PyTorch's **ordinary type promotion**: when two
    operands differ in dtype, the result takes the *wider* one. Measured

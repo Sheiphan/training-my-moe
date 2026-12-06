@@ -57,6 +57,14 @@ class ModelConfig:
     # Inference only: the trainer's expert-load logging and `forward_with_trace` assume an MoE.
     ffn_type: Literal["moe", "dense"] = "moe"
 
+    # -- inference spec task 26: a real pretrained MoE (IBM Granite-3.0 MoE) --
+    # Four scalars its architecture multiplies in. Each default is "off", so every model built from an
+    # older config is bit-identical. Inference-only: the trainer never sets them.
+    attention_scale: float | None = None   # multiplies q.k^T before the softmax; None = 1/sqrt(head_dim). GQA attention only
+    embedding_multiplier: float = 1.0      # the embedding lookup is multiplied by this before the first block
+    residual_multiplier: float = 1.0       # each block adds `branch_output * this` (attention and MoE branches both)
+    logits_scaling: float = 1.0            # the logits are divided by this (a temperature baked into the model)
+
     def __post_init__(self) -> None:
         if self.vocab_size < 1:
             raise ValueError(f"vocab_size must be >= 1, got {self.vocab_size}")
@@ -105,6 +113,16 @@ class ModelConfig:
             raise ValueError(f"mtp_lambda must be >= 0, got {self.mtp_lambda}")
         if self.init_std <= 0:
             raise ValueError(f"init_std must be > 0, got {self.init_std}")
+        if self.attention_scale is not None:
+            if self.attention_scale <= 0:
+                raise ValueError(f"attention_scale must be > 0 (or None), got {self.attention_scale}")
+            if self.attention_variant != "gqa":
+                raise ValueError("attention_scale is implemented for GQA attention only; MLA keeps its own scale")
+        for name in ("embedding_multiplier", "residual_multiplier", "logits_scaling"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be > 0, got {getattr(self, name)}")
+        if self.mtp_depth > 0 and (self.embedding_multiplier != 1.0 or self.logits_scaling != 1.0):
+            raise ValueError("embedding_multiplier / logits_scaling are not mirrored in the MTP heads; use mtp_depth=0")
         if self.ffn_type == "dense" and (
             self.n_routed_experts != 1 or self.top_k != 1 or self.n_shared_experts != 0
         ):

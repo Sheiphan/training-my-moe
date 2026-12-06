@@ -317,7 +317,7 @@ w_q: nn.Linear(16, 16) -> weight (16, 16) = 16 x 16 = 256 numbers, bias=None
 - **Tied output head.** The model also needs to turn a final $d$-vector
   back into $V$ scores ("logits"), one per vocab id — that is an
   `nn.Linear(d, V)`, another $V\times d$ matrix. With
-  `tie_word_embeddings=True` ([`transformer.py:58–59`](../../../qwenmoe/model/transformer.py#L58))
+  `tie_word_embeddings=True` ([`transformer.py:58–59`](../../../qwenmoe/model/transformer.py#L61))
   the model **reuses the embedding table's transpose** for this instead of
   learning a second matrix. So the tied model pays $V\times d$ *once*.
   Note this makes the embedding table genuinely *active* for every token
@@ -506,7 +506,7 @@ for block in model.blocks:
 ```
 
 **Derive.** A pre-norm block computes `x = x + Attn(RMSNorm(x))`
-([`block.py:41`](../../../qwenmoe/model/block.py#L41)) — the `attn_norm`
+([`block.py:41`](../../../qwenmoe/model/block.py#L44)) — the `attn_norm`
 structurally *belongs to* the attention sublayer it feeds. So it folds
 into `attention_total`. `_numel(block.attn)` is the four projection
 matrices (RoPE contributes 0, Part 2).

@@ -125,6 +125,9 @@ class Attention(nn.Module):
         self.n_kv_heads = config.n_kv_heads
         self.n_rep = config.n_heads // config.n_kv_heads
         self.head_dim = config.d_model // config.n_heads
+        # inference task 26: None = SDPA's own 1/sqrt(head_dim). Only passed on when set, so the default call is unchanged.
+        self.attention_scale = config.attention_scale
+        self._sdpa_scale = {} if config.attention_scale is None else {"scale": config.attention_scale}
 
         self.w_q = nn.Linear(config.d_model, config.n_heads * self.head_dim, bias=False)
         self.w_k = nn.Linear(config.d_model, config.n_kv_heads * self.head_dim, bias=False)
@@ -219,7 +222,7 @@ class Attention(nn.Module):
             key_positions = torch.arange(kv_len, device=x.device)
         bias = self.positional.attention_bias_positions(positions, key_positions)
         if bias is None and document_mask is None and attn_mask is None and kv_len == seq_len:
-            out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True, **self._sdpa_scale)
         else:
             if per_row:
                 # (1, seq_len, kv_len) by column order; bias is (batch, heads, seq_len, kv_len)
@@ -235,7 +238,7 @@ class Attention(nn.Module):
                 mask = mask + document_mask.to(q.dtype)
             if attn_mask is not None:
                 mask = mask + attn_mask.to(q.dtype)
-            out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, enable_gqa=True)
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, enable_gqa=True, **self._sdpa_scale)
 
         out = out.transpose(1, 2).contiguous().view(batch, seq_len, self.n_heads * self.head_dim)
         return self.w_o(out)
@@ -276,7 +279,10 @@ class Attention(nn.Module):
             k = k.repeat_interleave(self.n_rep, dim=1)
             v = v.repeat_interleave(self.n_rep, dim=1)
 
-        scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)
+        if self.attention_scale is None:
+            scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)
+        else:                                   # inference task 26: an explicit multiplier replaces 1/sqrt(head_dim)
+            scores = (q @ k.transpose(-2, -1)) * self.attention_scale
 
         bias = self.positional.attention_bias(seq_len)
         if bias is not None:

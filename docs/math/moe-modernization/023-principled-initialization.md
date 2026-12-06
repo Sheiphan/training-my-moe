@@ -193,7 +193,7 @@ verify script immediately before `QwenMoEModel(config)`.
 ### 1.3 The parameter inventory
 
 `QwenMoEModel.__init__` builds these modules
-([`transformer.py:54-62`](../../../qwenmoe/model/transformer.py#L54)):
+([`transformer.py:54-62`](../../../qwenmoe/model/transformer.py#L57)):
 
 ```
 self.embedding   = nn.Embedding(vocab_size, d_model)          # (6, 4)
@@ -252,7 +252,7 @@ Running **shape / init ledger** (starts empty; filled through Part 2):
 
 Source: [`transformer.py:51-89`](../../../qwenmoe/model/transformer.py#L51).
 
-### Step 1 — build the sub-modules ([`transformer.py:54-62`](../../../qwenmoe/model/transformer.py#L54))
+### Step 1 — build the sub-modules ([`transformer.py:54-62`](../../../qwenmoe/model/transformer.py#L57))
 
 Each `nn.Linear(...)` and `nn.Embedding(...)` **constructor** runs
 PyTorch's default init immediately (Part 0.4): every linear is
@@ -269,7 +269,7 @@ and check exactly is every value's **distribution**.
   `moe_norm (4,)`, `router.gate (2,4)`, and 3 experts × `{w_gate (3,4),
   w_up (3,4), w_down (4,3)}`; `final_norm (4,)`; `lm_head (6,4)`.
 
-### Step 2 — tie the LM head ([`transformer.py:58-59`](../../../qwenmoe/model/transformer.py#L58))
+### Step 2 — tie the LM head ([`transformer.py:58-59`](../../../qwenmoe/model/transformer.py#L61))
 
 ```python
 if config.tie_word_embeddings:
@@ -289,7 +289,7 @@ here we only need the identity fact for Step 6.
 
 - Verify: `model.lm_head.weight is model.embedding.weight` → `True`.
 
-### Step 3 — `self.apply(self._init_weights)` ([`transformer.py:69`](../../../qwenmoe/model/transformer.py#L69))
+### Step 3 — `self.apply(self._init_weights)` ([`transformer.py:69`](../../../qwenmoe/model/transformer.py#L72))
 
 `nn.Module.apply(fn)` walks the whole module tree and calls `fn(m)` on
 **every** sub-module `m`. Its order is fixed by PyTorch:
@@ -320,11 +320,11 @@ blocks,  final_norm,  lm_head,  mtp_heads,  <root QwenMoEModel>
 `_init_weights` is called on all ~55 of these. Most calls do nothing —
 a `TransformerBlock`, an `MoELayer`, an `RMSNorm`, the NoPE module, the
 root — because `_init_weights`'s body is two `isinstance` checks
-([`transformer.py:82-89`](../../../qwenmoe/model/transformer.py#L82)) and
+([`transformer.py:82-89`](../../../qwenmoe/model/transformer.py#L85)) and
 falls straight through for anything that is neither `nn.Linear` nor
 `nn.Embedding`.
 
-### Step 4 — `_init_weights` on an ordinary `nn.Linear` ([`transformer.py:82-87`](../../../qwenmoe/model/transformer.py#L82))
+### Step 4 — `_init_weights` on an ordinary `nn.Linear` ([`transformer.py:82-87`](../../../qwenmoe/model/transformer.py#L85))
 
 ```python
 if isinstance(module, nn.Linear):
@@ -452,7 +452,7 @@ nominal 0.02  →  realized  ≈ 0.87963 × 0.02  = 0.017593
   `TN(0, 0.02², ±0.04)`.
 - Init ledger: `w_q, w_k, w_v` (block 0) → `TN(0, 0.02², ±0.04)`.
 
-### Step 5 — `_init_weights` on the `nn.Embedding` ([`transformer.py:88-89`](../../../qwenmoe/model/transformer.py#L88))
+### Step 5 — `_init_weights` on the `nn.Embedding` ([`transformer.py:88-89`](../../../qwenmoe/model/transformer.py#L91))
 
 ```python
 elif isinstance(module, nn.Embedding):
@@ -468,7 +468,7 @@ everything else.
 
 - Init ledger: `embedding.weight → TN(0, 0.02², ±0.04)`.
 
-### Step 6 — `_init_weights` on the tied `lm_head` ([`transformer.py:83-84`](../../../qwenmoe/model/transformer.py#L83))
+### Step 6 — `_init_weights` on the tied `lm_head` ([`transformer.py:83-84`](../../../qwenmoe/model/transformer.py#L86))
 
 When `apply` reaches `lm_head` (an `nn.Linear`), the guard fires:
 
@@ -512,7 +512,7 @@ does not apply to it.
   `blocks.{0,1}.moe_norm.weight`, `final_norm.weight` → **ones,
   untouched**.
 
-### Step 8 — `residual_std = init_std / sqrt(2 · n_layers)` ([`transformer.py:70`](../../../qwenmoe/model/transformer.py#L70))
+### Step 8 — `residual_std = init_std / sqrt(2 · n_layers)` ([`transformer.py:70`](../../../qwenmoe/model/transformer.py#L73))
 
 ```python
 residual_std = config.init_std / math.sqrt(2 * config.n_layers)
@@ -533,7 +533,7 @@ The *derivation* of why this particular formula — `sqrt(2 · n_layers)` and
 not `sqrt(n_layers)`, not a fixed constant — is the whole of Part 3. Here
 we just record the number.
 
-### Step 9 — the residual-projection pass: which names match ([`transformer.py:71-73`](../../../qwenmoe/model/transformer.py#L71))
+### Step 9 — the residual-projection pass: which names match ([`transformer.py:71-73`](../../../qwenmoe/model/transformer.py#L74))
 
 ```python
 for name, param in self.named_parameters():
@@ -716,7 +716,7 @@ variance.
 ### 3.4 The residual stream is a running sum
 
 A pre-norm `TransformerBlock`
-([`block.py:35-40`](../../../qwenmoe/model/block.py#L41)) does
+([`block.py:35-40`](../../../qwenmoe/model/block.py#L44)) does
 
 ```
 x  ←  x + Attn(RMSNorm(x))          # residual add #1

@@ -733,7 +733,7 @@ def build_balancer(config: ModelConfig) -> nn.Module:
 Previously `AuxLossBalancer(n_routed_experts, loss_weight=0.01)` was called
 with the `0.01` written directly into the call site; now it reads
 `ModelConfig.aux_loss_weight` (default `0.01`, validated `\ge 0` at
-[`config.py:89-90`](../../../qwenmoe/config.py#L96)). The formula itself
+[`config.py:89-90`](../../../qwenmoe/config.py#L104)). The formula itself
 (doc 005 §Step 9) is **linear** in $\alpha$:
 
 $$\mathcal{L}_{\text{aux}}(\alpha) = \alpha \cdot N \cdot \sum_e f_e P_e = \alpha \cdot \underbrace{\left(N\sum_e f_e P_e\right)}_{\text{independent of }\alpha}$$

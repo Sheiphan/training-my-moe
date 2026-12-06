@@ -15,7 +15,7 @@ opposite trade-off: **maximum detail, minimum summarising**. We
 
 1. fix one tiny, fully-written-out input and one tiny set of weights,
 2. push them through **every single line** of `Attention.forward_with_trace`
-   (the explicit-math path in [`attention.py`](../../../qwenmoe/model/attention.py#L243)),
+   (the explicit-math path in [`attention.py`](../../../qwenmoe/model/attention.py#L246)),
 3. and for every operation — a matrix multiply, a reshape, a softmax —
    first derive *why* it has the form it does, then **do the arithmetic on
    paper**, digit by digit, and check it against the real module.
@@ -119,7 +119,7 @@ non-trivial:
 
 `ModelConfig.__post_init__` guarantees $d \bmod H = 0$ and
 $H \bmod H_{kv} = 0$, so `Attention` never re-checks them
-([`config.py:56-67`](../../../qwenmoe/config.py#L63)).
+([`config.py:56-67`](../../../qwenmoe/config.py#L71)).
 
 > With only $H = 2$ query heads, the sole way to have *fewer* KV heads is
 > $H_{kv} = 1$, which is technically the **multi-query attention (MQA)**
@@ -150,7 +150,7 @@ The token at **position $i$** may attend to positions $0 \dots i$ only.
 A real model *learns* these by gradient descent; for a hand derivation we
 pick fixed, simple values. Four weight matrices, matching the four
 `nn.Linear` layers in
-[`Attention.__init__`](../../../qwenmoe/model/attention.py#L129):
+[`Attention.__init__`](../../../qwenmoe/model/attention.py#L132):
 
 $$
 W_Q = \begin{bmatrix} 1&1&0&0 \\ 0&1&1&0 \\ 0&0&1&1 \\ 1&0&0&1 \end{bmatrix}\!,\quad
@@ -188,12 +188,12 @@ the same way: $Y = X W^{\top}$.
 ## Part 2 — The forward pass, one operation at a time
 
 The path a real training or inference call takes is
-`Attention.forward` ([`attention.py:147`](../../../qwenmoe/model/attention.py#L147)),
+`Attention.forward` ([`attention.py:147`](../../../qwenmoe/model/attention.py#L150)),
 which calls the single fused kernel `F.scaled_dot_product_attention`. That
 kernel computes *exactly* the maths below but fuses it into one GPU
 operation, so no intermediate is materialised. To see the intermediates we
 follow the numerically-equivalent explicit path,
-`Attention.forward_with_trace` ([`attention.py:243`](../../../qwenmoe/model/attention.py#L243));
+`Attention.forward_with_trace` ([`attention.py:243`](../../../qwenmoe/model/attention.py#L246));
 Section 13 shows the two agree to $2.4\times10^{-7}$ on this example.
 
 ```mermaid
@@ -217,7 +217,7 @@ flowchart TB
 
 ### Step 1 — Project `x` into queries, keys, values
 
-Code ([`attention.py:258-260`](../../../qwenmoe/model/attention.py#L258)):
+Code ([`attention.py:258-260`](../../../qwenmoe/model/attention.py#L261)):
 
 ```python
 q = self.w_q(x)...      # x @ W_Q.T
@@ -310,7 +310,7 @@ $$v = \begin{bmatrix} 1&1 \\ 2&1 \\ 2&0 \end{bmatrix}\quad\text{shape }(1, 3, 2)
 
 ### Step 2 — Split the projections into heads
 
-Code ([`attention.py:258`](../../../qwenmoe/model/attention.py#L258)):
+Code ([`attention.py:258`](../../../qwenmoe/model/attention.py#L261)):
 `.view(batch, seq_len, n_heads, head_dim).transpose(1, 2)`.
 
 **Why heads?** One dot-product similarity can only score tokens on *one*
@@ -369,11 +369,11 @@ $$
 
 ### Step 3 — (Optional) QK-norm
 
-Code ([`attention.py:204-206`](../../../qwenmoe/model/attention.py#L204)):
+Code ([`attention.py:204-206`](../../../qwenmoe/model/attention.py#L207)):
 `if self.qk_norm: q = self.q_norm(q); k = self.k_norm(k)`.
 
 Our config has `qk_norm=False`, and the submodules are then *not even
-constructed* ([`attention.py:142-145`](../../../qwenmoe/model/attention.py#L142)),
+constructed* ([`attention.py:142-145`](../../../qwenmoe/model/attention.py#L145)),
 so this step is a literal no-op and the spine skips it. For completeness,
 had it been on, each head vector would be replaced by its RMSNorm
 (Zhang & Sennrich 2019):
@@ -399,7 +399,7 @@ learned scalar; Llama/Qwen and this repo use the RMSNorm variant).
 
 ### Step 4 — Positional transform
 
-Code ([`attention.py:208`](../../../qwenmoe/model/attention.py#L208)):
+Code ([`attention.py:208`](../../../qwenmoe/model/attention.py#L211)):
 `q, k = self.positional.apply_to_qk(q, k, positions)` with
 `positions = [0, 1, 2]`.
 
@@ -508,7 +508,7 @@ instead adds a bias to the *scores*, handled in Step 8.
 
 ### Step 5 — GQA: replicate K and V up to `n_heads`
 
-Code ([`attention.py:275-277`](../../../qwenmoe/model/attention.py#L275)):
+Code ([`attention.py:275-277`](../../../qwenmoe/model/attention.py#L278)):
 
 ```python
 if self.n_rep > 1:
@@ -551,7 +551,7 @@ $$
 
 > **The fused path skips this copy.** `F.scaled_dot_product_attention(...,
 > enable_gqa=True)` broadcasts each KV head across its query group
-> internally ([`attention.py:222`](../../../qwenmoe/model/attention.py#L222)),
+> internally ([`attention.py:222`](../../../qwenmoe/model/attention.py#L225)),
 > so no `[A, A]` tensor is ever built. Same maths, less memory. The
 > explicit `repeat_interleave` here exists only so the trace tensors are
 > inspectable.
@@ -560,7 +560,7 @@ $$
 
 ### Step 6 — Raw attention scores $QK^{\top}$
 
-Code ([`attention.py:279`](../../../qwenmoe/model/attention.py#L279)):
+Code ([`attention.py:279`](../../../qwenmoe/model/attention.py#L283)):
 `scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)`. This step
 is just the matrix multiply; the $\div\sqrt{d_k}$ is Step 7.
 
@@ -607,7 +607,7 @@ $$\text{scores}^{(1)}_{\text{raw}} = \begin{bmatrix} 2&3&2 \\ 2&3&2 \\ 0&3&1 \en
 
 ### Step 7 — Scale by $1/\sqrt{d_k}$
 
-Same code line ([`attention.py:279`](../../../qwenmoe/model/attention.py#L279)):
+Same code line ([`attention.py:279`](../../../qwenmoe/model/attention.py#L283)):
 divide every score by $\sqrt{d_k} = \sqrt{2} \approx 1.414214$.
 
 #### Why divide, and why by $\sqrt{d_k}$ specifically — full derivation
@@ -700,7 +700,7 @@ $$
 
 ### Step 8 — Add the positional score bias (ALiBi only)
 
-Code ([`attention.py:281-283`](../../../qwenmoe/model/attention.py#L281)):
+Code ([`attention.py:281-283`](../../../qwenmoe/model/attention.py#L287)):
 
 ```python
 bias = self.positional.attention_bias(seq_len)
@@ -768,7 +768,7 @@ schedule and a monotonicity check are in
 
 ### Step 9 — The causal mask
 
-Code ([`attention.py:286-289`](../../../qwenmoe/model/attention.py#L286)):
+Code ([`attention.py:286-289`](../../../qwenmoe/model/attention.py#L292)):
 
 ```python
 causal_mask = torch.triu(
@@ -822,7 +822,7 @@ $$
 
 ### Step 10 — Softmax
 
-Code ([`attention.py:291`](../../../qwenmoe/model/attention.py#L291)):
+Code ([`attention.py:291`](../../../qwenmoe/model/attention.py#L297)):
 `probs = F.softmax(scores, dim=-1)` — applied **independently to each row**
 (`dim=-1` is the key axis).
 
@@ -927,7 +927,7 @@ $$
 
 ### Step 11 — Weighted sum with the values
 
-Code ([`attention.py:293`](../../../qwenmoe/model/attention.py#L293)):
+Code ([`attention.py:293`](../../../qwenmoe/model/attention.py#L299)):
 `out = probs @ v` — for each head, $\text{out}^{(h)} = \text{probs}^{(h)}\,v^{(h)}$,
 shape $(S \times S)(S \times d_k) = (S \times d_k) = (3 \times 2)$.
 
@@ -1000,7 +1000,7 @@ vector.
 
 ### Step 12 — Concatenate the heads and project out
 
-Code ([`attention.py:295-296`](../../../qwenmoe/model/attention.py#L295)):
+Code ([`attention.py:295-296`](../../../qwenmoe/model/attention.py#L301)):
 
 ```python
 out = out.transpose(1, 2).contiguous().view(batch, seq_len, self.n_heads * self.head_dim)
@@ -1200,12 +1200,12 @@ multi-head.
   The trace dict stores the pre-positional $q$/$k$ (for the visualiser to
   animate the rotation step), while `attn_scores_pre_mask` reflects the
   post-rotation vectors actually dotted together
-  ([`attention.py:270-279`](../../../qwenmoe/model/attention.py#L270)). Our
+  ([`attention.py:270-279`](../../../qwenmoe/model/attention.py#L273)). Our
   verify script prints both.
 
 - **What if `n_kv_heads` doesn't divide `n_heads`?**
   `ModelConfig.__post_init__` rejects that config before an `Attention`
-  can be built ([`config.py:64-67`](../../../qwenmoe/config.py#L71)); the
+  can be built ([`config.py:64-67`](../../../qwenmoe/config.py#L79)); the
   module trusts the invariant.
 
 - **Does the $\sqrt{d_k}$ argument still hold after RoPE?** Yes — a

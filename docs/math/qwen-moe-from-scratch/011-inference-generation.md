@@ -1010,7 +1010,7 @@ else:
   is right. Inside attention, the query count (1) no longer matches the
   key count ($n$), so the fast `is_causal=True` SDPA branch is replaced by
   an explicit mask
-  ([`attention.py:221-237`](../../../qwenmoe/model/attention.py#L221)) —
+  ([`attention.py:221-237`](../../../qwenmoe/model/attention.py#L224)) —
   `_causal_position_mask([n-1], n)`, which is **all zeros** (the single
   query at position $n-1$ is allowed to see every key at positions
   $0 \dots n-1$). So the incremental step attends over the identical

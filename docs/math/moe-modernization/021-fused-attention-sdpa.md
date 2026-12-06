@@ -17,7 +17,7 @@ the weighted sum with $V$, and the output projection — each step derived
 and then solved digit by digit.
 
 This document is about the *other* path: `Attention.forward`
-([`attention.py:147`](../../../qwenmoe/model/attention.py#L147)), the one
+([`attention.py:147`](../../../qwenmoe/model/attention.py#L150)), the one
 every real `Trainer.fit` / `generate()` call takes, which replaces those
 separate steps with **one call** to
 `torch.nn.functional.scaled_dot_product_attention` ("SDPA"). The journal
@@ -73,8 +73,8 @@ $$\text{Attention}(Q, K, V) = \operatorname{softmax}\!\left(\frac{QK^\top}{\sqrt
 
 Everything else — the projections, the head split, the RoPE rotation, the
 output projection — is **byte-for-byte the same code** in both paths
-([`attention.py:197-208`](../../../qwenmoe/model/attention.py#L197) vs.
-[`:196-212`](../../../qwenmoe/model/attention.py#L256)). The divergence is
+([`attention.py:197-208`](../../../qwenmoe/model/attention.py#L200) vs.
+[`:196-212`](../../../qwenmoe/model/attention.py#L259)). The divergence is
 entirely inside "compute $\operatorname{softmax}(QK^\top/\sqrt{d_k}+M)V$".
 
 ### 0.3 The data flow of `forward`
@@ -176,7 +176,7 @@ with these.**
 ## Part 2 — The line where the paths part
 
 `forward` after the shared prefix
-([`attention.py:210-241`](../../../qwenmoe/model/attention.py#L210)):
+([`attention.py:210-241`](../../../qwenmoe/model/attention.py#L213)):
 
 ```python
 if kv_cache is not None:            # L162  — None for every training call
@@ -624,12 +624,12 @@ pattern and the ALiBi bias.
 ### 6.2 The fold-in is valid — derived
 
 Explicit path (`forward_with_trace`,
-[`attention.py:279-289`](../../../qwenmoe/model/attention.py#L279)):
+[`attention.py:279-289`](../../../qwenmoe/model/attention.py#L283)):
 
 $$\underbrace{\big(\text{scores} + \text{bias}\big)}_{\text{L223}} + \underbrace{\text{causal\_mask}}_{\text{L229}}$$
 
 Fused path (`forward`,
-[`attention.py:231-233`](../../../qwenmoe/model/attention.py#L231), then SDPA
+[`attention.py:231-233`](../../../qwenmoe/model/attention.py#L234), then SDPA
 adds `attn_mask` to the scaled scores):
 
 $$\text{scores} + \underbrace{\big(\text{causal\_mask} + \text{bias}\big)}_{\text{attn\_mask, L173}}$$
@@ -728,7 +728,7 @@ This step is **exact** — associativity/commutativity of `+`, and
 ## Part 7 — `MLAAttention`'s fused path
 
 `MLAAttention.forward`
-([`attention.py:417-429`](../../../qwenmoe/model/attention.py#L417)) gets the
+([`attention.py:417-429`](../../../qwenmoe/model/attention.py#L423)) gets the
 same treatment, **simpler**:
 
 ```python
@@ -749,7 +749,7 @@ if document_mask is None and kv_len == seq_len:
   `cat([q_content, q_rope], dim=-1)`, width $d_k + d_k^{\text{rope}}$, and
   `forward_with_trace` hard-codes exactly
   $1/\sqrt{d_k + d_k^{\text{rope}}}$
-  ([`attention.py:466`](../../../qwenmoe/model/attention.py#L466)). They
+  ([`attention.py:466`](../../../qwenmoe/model/attention.py#L472)). They
   match with nothing to pass.
 
 The online-softmax machinery of Part 5 is identical. Doc 016's verify
@@ -922,7 +922,7 @@ figures.
   $N{-}1$) attends over $N$ cached keys — query and key positions no
   longer line up $1{:}1$, so `kv_len != seq_len`, and `forward` takes the
   explicit-`attn_mask` branch with `_causal_position_mask` doing the
-  alignment (journal 029; [`attention.py:171-177`](../../../qwenmoe/model/attention.py#L171)).
+  alignment (journal 029; [`attention.py:171-177`](../../../qwenmoe/model/attention.py#L174)).
 
 ---
 
@@ -1017,7 +1017,7 @@ If you change the running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Fused SDPA path | [021 · Part 2 — The line where the paths part](021-fused-attention-sdpa.md#part-2--the-line-where-the-paths-part) | [journal 021](../../../journey_of_a_model/moe-modernization/021-fused-attention-sdpa.md) | [`qwenmoe/model/attention.py:222`](../../../qwenmoe/model/attention.py#L222) |
+| Fused SDPA path | [021 · Part 2 — The line where the paths part](021-fused-attention-sdpa.md#part-2--the-line-where-the-paths-part) | [journal 021](../../../journey_of_a_model/moe-modernization/021-fused-attention-sdpa.md) | [`qwenmoe/model/attention.py:225`](../../../qwenmoe/model/attention.py#L225) |
 
 **Verified by:** [`verify_021_fused_attention_sdpa.py`](verify_021_fused_attention_sdpa.py) (`uv run python docs/math/moe-modernization/verify_021_fused_attention_sdpa.py`); latest results in [verify-status.md](../verify-status.md).
 

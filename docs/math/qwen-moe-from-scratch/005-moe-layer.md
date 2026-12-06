@@ -148,7 +148,7 @@ load-balancing loss.
 
 `ModelConfig.__post_init__` guarantees $1 \le k \le N$ and
 $n_{\text{shared}} \ge 0$, so `MoELayer` never re-checks them
-([`config.py:68-76`](../../../qwenmoe/config.py#L75)).
+([`config.py:68-76`](../../../qwenmoe/config.py#L83)).
 
 ### 1.3 The input
 

@@ -507,7 +507,7 @@ implying `2/5` was fit to this model.
 
 ## Part 5 — The other two `BASELINE_V2` changes, recapped
 
-**`qk_norm=True`** ([`attention.py:114–117`](../../../qwenmoe/model/attention.py#L142),
+**`qk_norm=True`** ([`attention.py:114–117`](../../../qwenmoe/model/attention.py#L145),
 `:156–158`, `:206–209`): a per-head `RMSNorm(head_dim)` applied to $q$ and
 $k$ before RoPE rotation, one learnable gain vector each. Full derivation,
 including why unbounded attention-logit variance is the failure mode this
@@ -556,7 +556,7 @@ structural cause, $256\times$ larger.
 ### 6.2 The `qk_norm` cost, independently derived and checked
 
 Each of the two `RMSNorm(head_dim)` instances
-([`attention.py:116–117`](../../../qwenmoe/model/attention.py#L144)) holds
+([`attention.py:116–117`](../../../qwenmoe/model/attention.py#L147)) holds
 `head_dim` learnable gain entries ([`rmsnorm.py:12`](../../../qwenmoe/model/rmsnorm.py#L12):
 `nn.Parameter(torch.ones(dim))`); `BASELINE`'s `head_dim = d_model/n_heads
 = 256/8 = 32`. Per layer: $2\times32=64$; over $n_\text{layers}=6$ layers:

@@ -26,6 +26,9 @@ class TransformerBlock(nn.Module):
         self.attn_norm = RMSNorm(config.d_model)
         self.attn = build_attention(config)
         self.moe_norm = RMSNorm(config.d_model)
+        # inference task 26: each branch is multiplied by this before it joins the residual stream. 1.0 (the default) skips the
+        # multiplication, so the default path is the same arithmetic as before.
+        self.residual_multiplier = config.residual_multiplier
         if config.ffn_type == "dense":
             # Inference spec task 8a: a pretrained dense model's FFN. `moe` is None, so a dense
             # block has no `moe.*` entries in its state dict; the default path below is untouched.
@@ -38,15 +41,16 @@ class TransformerBlock(nn.Module):
         self, x: torch.Tensor, positions: torch.Tensor, kv_cache=None, document_mask=None,
         attn_mask=None, token_mask=None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        x = x + self.attn(
+        attn_out = self.attn(
             self.attn_norm(x), positions, kv_cache=kv_cache, document_mask=document_mask,
             attn_mask=attn_mask,
         )
+        x = x + (attn_out if self.residual_multiplier == 1.0 else attn_out * self.residual_multiplier)
         if self.moe is None:                       # dense FFN: per-token, so padding needs no routing mask
             moe_out, aux_loss = self.dense_ffn(self.moe_norm(x)), None
         else:
             moe_out, aux_loss = self.moe(self.moe_norm(x), token_mask=token_mask)
-        x = x + moe_out
+        x = x + (moe_out if self.residual_multiplier == 1.0 else moe_out * self.residual_multiplier)
         return x, aux_loss
 
     def forward_with_trace(
@@ -59,9 +63,9 @@ class TransformerBlock(nn.Module):
         if self.moe is None:
             raise NotImplementedError("forward_with_trace records MoE routing; a dense FFN block has none")
         attn_out, attn_trace = self.attn.forward_with_trace(self.attn_norm(x), positions)
-        x = x + attn_out
+        x = x + (attn_out if self.residual_multiplier == 1.0 else attn_out * self.residual_multiplier)
         moe_out, aux_loss, moe_trace = self.moe.forward_with_trace(self.moe_norm(x))
-        x = x + moe_out
+        x = x + (moe_out if self.residual_multiplier == 1.0 else moe_out * self.residual_multiplier)
 
         layer_trace = LayerTrace(
             attn_output=attn_out.squeeze(0),

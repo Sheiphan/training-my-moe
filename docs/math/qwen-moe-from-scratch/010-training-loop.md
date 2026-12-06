@@ -877,7 +877,7 @@ length-4 RMSNorm gain; capital $W_q$ etc. are 006's attention weight
 *matrices*. Gradients keep the letter $g$.)
 
 **The forward operations** (from [`rmsnorm.py:14–17`](../../../qwenmoe/model/rmsnorm.py#L14)
-and the tied head, [`transformer.py:165`](../../../qwenmoe/model/transformer.py#L165)),
+and the tied head, [`transformer.py:165`](../../../qwenmoe/model/transformer.py#L170)),
 per position $p$:
 
 1. **variance** $\mathrm{var}_p = \dfrac{1}{d}\sum_{i=1}^{d} u_{p,i}^2$ —

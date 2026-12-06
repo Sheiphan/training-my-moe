@@ -33,9 +33,9 @@ trade-off: **maximum detail, minimum summarising**. We
    **do the arithmetic on paper**, digit by digit, and check it against
    the real modules;
 4. then walk `QwenMoEModel._mtp_losses`
-   ([`transformer.py:177-217`](../../../qwenmoe/model/transformer.py#L177))
+   ([`transformer.py:177-217`](../../../qwenmoe/model/transformer.py#L184))
    and `forward`'s gating
-   ([`transformer.py:169-173`](../../../qwenmoe/model/transformer.py#L169))
+   ([`transformer.py:169-173`](../../../qwenmoe/model/transformer.py#L174))
    to show the per-depth losses this document derives by hand are
    *exactly* what those real methods compute, in every one of the four
    train/eval/targets/no-targets states; and
@@ -262,7 +262,7 @@ flowchart TB
 
 ### Step 1 — Slice the inputs to this depth's usable length
 
-Code ([`transformer.py:199-206`](../../../qwenmoe/model/transformer.py#L199)):
+Code ([`transformer.py:199-206`](../../../qwenmoe/model/transformer.py#L206)):
 
 ```python
 usable = seq_len - depth                                      # 3 - 1 = 2
@@ -422,10 +422,10 @@ $$
 Code ([`mtp.py:69`](../../../qwenmoe/model/mtp.py#L69)):
 `self.attn(self.attn_norm(fused), positions)` — this calls
 `Attention.forward`, the **fused** `F.scaled_dot_product_attention` path
-([`attention.py:147-241`](../../../qwenmoe/model/attention.py#L147)), the
+([`attention.py:147-241`](../../../qwenmoe/model/attention.py#L150)), the
 one `MTPHead` actually runs (not `forward_with_trace`). To see every
 intermediate, we call `Attention.forward_with_trace`
-([`attention.py:243-308`](../../../qwenmoe/model/attention.py#L243)) on the
+([`attention.py:243-308`](../../../qwenmoe/model/attention.py#L246)) on the
 identical input — the same explicit matmul/mask/softmax/matmul steps
 [004](../qwen-moe-from-scratch/004-attention-gqa.md) derives from scratch — and confirm the fused
 path agrees.
@@ -697,7 +697,7 @@ no separate arithmetic path to disagree).
 
 ### Step 11 — Project through the shared `lm_head`
 
-Code ([`transformer.py:208`](../../../qwenmoe/model/transformer.py#L208)):
+Code ([`transformer.py:208`](../../../qwenmoe/model/transformer.py#L215)):
 `depth_logits = self.lm_head(new_hidden).float()`. Since
 `tie_word_embeddings=True` and $E=I_4$ here (§1.2),
 `lm_head(v) = v\,E^\top = v\,I = v$ **exactly** — this depth's logits
@@ -709,7 +709,7 @@ when it matters.)
 
 ### Step 12 — Cross-entropy, per position
 
-Code ([`transformer.py:209-215`](../../../qwenmoe/model/transformer.py#L209)):
+Code ([`transformer.py:209-215`](../../../qwenmoe/model/transformer.py#L216)):
 
 ```python
 depth_target = targets[:, depth : depth + usable]              # targets[:, 1:3] = [C, D]
@@ -743,7 +743,7 @@ agree to `torch.allclose(..., atol=1e-6)`).
 
 ### 3.1 Why depth 2's `hidden` is depth 1's *output*
 
-Code ([`transformer.py:198-216`](../../../qwenmoe/model/transformer.py#L198)):
+Code ([`transformer.py:198-216`](../../../qwenmoe/model/transformer.py#L205)):
 
 ```python
 hidden = trunk_hidden
@@ -885,7 +885,7 @@ this series reports for this kind of check).
 
 ### 4.1 `_mtp_losses` reproduces Parts 2–3 exactly
 
-Code ([`transformer.py:177-217`](../../../qwenmoe/model/transformer.py#L177))
+Code ([`transformer.py:177-217`](../../../qwenmoe/model/transformer.py#L184))
 is *precisely* the loop just walked by hand: slice (Part 2 Step 1),
 call the head (Steps 2–10), project + cross-entropy (Steps 11–12),
 `hidden = new_hidden` (Part 3 §3.1), `break` if `usable < 1` (not
@@ -903,7 +903,7 @@ line by line, not a separate implementation to merely agree with.
 
 ### 4.2 `QwenMoEModel.forward`'s MTP gate, every branch
 
-Code ([`transformer.py:169-173`](../../../qwenmoe/model/transformer.py#L169)):
+Code ([`transformer.py:169-173`](../../../qwenmoe/model/transformer.py#L174)):
 
 ```python
 if self.mtp_heads and self.training and targets is not None:
@@ -1042,7 +1042,7 @@ show" the effect that matters at real scale.
 - **Would depth 3 (a third MTP head) ever use `trunk_hidden`'s row 2
   (`h2`) in this 3-token example?** No — `usable = seq_len - depth` would
   be $0$ at depth 3 (`3-3=0`), so `_mtp_losses`'s `if usable < 1: break`
-  ([`transformer.py:201-202`](../../../qwenmoe/model/transformer.py#L201))
+  ([`transformer.py:201-202`](../../../qwenmoe/model/transformer.py#L208))
   stops the loop before a third head even runs. `h2` only becomes
   reachable with a longer sequence or shallower `mtp_depth`.
 - **Why does `hidden_norm` barely change `hidden_in2` (§3.2)?** Because

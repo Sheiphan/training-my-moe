@@ -96,6 +96,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "SERVE": ("Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain", 63, "infer", None),
     "CAP": ("Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog", 64, "infer", None),
     "HALF": ("Half precision on a device: float32 positions and sampling, engine error against float32", 65, "infer", None),
+    "GRANITE": ("Real MoE import: Granite's four scalars, fused experts split, streaming loader", 67, "infer", None),
 }
 
 GROUPS = [
@@ -167,6 +168,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("ENGINE", "SERVE", "one thread owns it; add_request / cancel / step", DOT, None), ("STREAM", "SERVE", "text deltas become SSE events", DOT, None),
     ("SERVE", "CAP", "a measured curve, an SLO, a bounded queue, a watchdog", DOT, None),
     ("QUANT", "HALF", "bf16, the one speedup: what it may round", DOT, None), ("ENGINE", "HALF", "checked against generate() on the device", DOT, None),
+    ("REAL", "GRANITE", "a second family in the same importer", DOT, None), ("ROUTER", "GRANITE", "same weights: softmax over top-k logits = renormalised top-k", DOT, None),
+    ("EXPERTS", "GRANITE", "fused tensors split into per-expert w_gate / w_up / w_down", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -324,6 +327,9 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     65: ("Half precision at inference", "what bf16 rounds (8 significant bits), RoPE frequencies rounded by a dtype move and what that does to an attention score and to Qwen3's perplexity (+0.27% against +0.20% fixed), why a bf16 cumulative sum can draw only 506 of 1,000 equal tokens (34% and 87% of the mass lost on random logits), time per token by events against tokens, and the half-precision correctness criterion: the engine's logit error against float32 held to twice the plain model's",
          "qwenmoe/model/positional.py, qwenmoe/model/generate.py, qwenmoe/infer/smoke.py",
          "**Reuses 058's inverse-CDF sampling, 061's bf16 variant and 060's oracle**; the Qwen3 perplexities are MEASURED inputs (git-ignored, pinned in the script), everything else runs live on the CPU"),
+    67: ("Importing a real mixture-of-experts", "Granite-3.0 MoE's four scalars on small numbers (an attention scale of 1/64 against 1/8 as a softmax temperature: weights (0.504999, 0.306297, 0.188704) against (0.981647, 0.017979, 0.000373); the residual multiplier; why RMSNorm does not erase the embedding multiplier; a logits scaling that greedy decoding cannot see), the fused expert tensor split on a two-expert example, why softmax over the top-k logits equals the renormalised top-k, and the loader's derived memory (10.13 GiB before streaming, 5.35 GiB after)",
+         "qwenmoe/infer/hf_import.py, qwenmoe/model/attention.py, qwenmoe/model/block.py, qwenmoe/model/transformer.py",
+         "**Reuses 062's router and 052's importer**; every number runs live on the CPU against the real modules; the parameter counts are DERIVED from `config.json` (journal 066), nothing was downloaded."),
 }
 
 
@@ -342,11 +348,11 @@ REFS: dict[str, tuple[str, str]] = {
     "POS": ("qwenmoe/model/positional.py", r"^class RotaryEmbedding"),
     "ATTN": ("qwenmoe/model/attention.py", r"^class Attention"),
     "MLA": ("qwenmoe/model/attention.py", r"^class MLAAttention"),
-    "SDPA": ("qwenmoe/model/attention.py", r"out = F\.scaled_dot_product_attention\(q, k, v, is_causal=True, enable_gqa=True\)"),
+    "SDPA": ("qwenmoe/model/attention.py", r"out = F\.scaled_dot_product_attention\(q, k, v, is_causal=True, enable_gqa=True"),
     "QKN": ("qwenmoe/model/attention.py", r"self\.q_norm = RMSNorm"),
     "DOCM": ("qwenmoe/model/attention.py", r"^def build_document_mask"),
     "KVC": ("qwenmoe/model/kv_cache.py", r"^class LayerKVCache"),
-    "R1": ("qwenmoe/model/block.py", r"x = x \+ self\.attn\("),
+    "R1": ("qwenmoe/model/block.py", r"x = x \+ \(attn_out"),
     "N2": ("qwenmoe/model/block.py", r"self\.moe_norm = RMSNorm"),
     "ROUTER": ("qwenmoe/model/moe.py", r"^class Router"),
     "EXPERTS": ("qwenmoe/model/moe.py", r"^class SwiGLUExpert"),
@@ -355,7 +361,7 @@ REFS: dict[str, tuple[str, str]] = {
     "SIG": ("qwenmoe/model/moe.py", r"affinities = torch\.sigmoid\(router_logits\)"),
     "SEQBAL": ("qwenmoe/model/moe.py", r"def sequence_balance_loss"),
     "BATCH": ("qwenmoe/model/moe.py", r"^def dispatch_batched"),
-    "R2": ("qwenmoe/model/block.py", r"x = x \+ moe_out"),
+    "R2": ("qwenmoe/model/block.py", r"x = x \+ \(moe_out"),
     "LOSS": ("qwenmoe/train/trainer.py", r"loss = F\.cross_entropy"),
     "OPT": ("qwenmoe/train/optim.py", r"^def build_optimizer"),
     "CLIP": ("qwenmoe/train/optim.py", r"^def split_param_groups"),
@@ -395,6 +401,7 @@ REFS: dict[str, tuple[str, str]] = {
     "SERVE": ("qwenmoe/infer/server.py", r"^class InferenceServer"),
     "CAP": ("qwenmoe/infer/capacity.py", r"^def plan"),
     "HALF": ("qwenmoe/infer/smoke.py", r"^def run_smoke"),
+    "GRANITE": ("qwenmoe/infer/hf_import.py", r"^def convert_tensor"),
 }
 ROOT = HERE.parent.parent
 
@@ -516,6 +523,7 @@ STEPS: dict[str, str] = {
     "SERVE": r"^## Part 1 — A histogram stores counts per bucket",
     "CAP": r"^## Part 1 — The sustainable rate of one replica",
     "HALF": r"^## Part 1 — A bf16 number keeps 8 significant bits",
+    "GRANITE": r"^## Part 1 — The attention scale is a softmax temperature",
 }
 
 

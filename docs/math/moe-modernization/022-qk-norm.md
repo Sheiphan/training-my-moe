@@ -21,7 +21,7 @@ We
 
 1. fix one tiny input and one tiny set of weights (§1),
 2. walk **every operation** of `Attention.forward_with_trace`
-   ([`attention.py:243`](../../../qwenmoe/model/attention.py#L243)) — the
+   ([`attention.py:243`](../../../qwenmoe/model/attention.py#L246)) — the
    explicit-math path — with `qk_norm=True`, deriving each step's formula
    in full before computing it (§2),
 3. then quantify, on the example's own numbers, *why the norm is there*:
@@ -173,7 +173,7 @@ Why these:
   $[3,0,4,0] \to [1.2, 0, 1.6, 0]$.
 
 `ModelConfig.__post_init__` guarantees $d \bmod H = 0$ and
-$H \bmod H_{kv} = 0$ ([`config.py:63`](../../../qwenmoe/config.py#L63)), so
+$H \bmod H_{kv} = 0$ ([`config.py:63`](../../../qwenmoe/config.py#L71)), so
 `Attention` never re-checks them.
 
 ### 1.3 The input
@@ -202,9 +202,9 @@ about, takes no arithmetic. (For a projection worked the hard way, see
 ### 1.4 The weights
 
 Four projection matrices, matching the four `nn.Linear` layers in
-[`Attention.__init__`](../../../qwenmoe/model/attention.py#L129), plus the
+[`Attention.__init__`](../../../qwenmoe/model/attention.py#L132), plus the
 two `RMSNorm` submodules from
-[`attention.py:142-145`](../../../qwenmoe/model/attention.py#L142).
+[`attention.py:142-145`](../../../qwenmoe/model/attention.py#L145).
 
 PyTorch stores a `Linear`'s weight as `(out_features, in_features)`. We
 give each of $W_Q, W_K, W_V$ its **columns** $0, 1, 2$ directly (columns
@@ -269,9 +269,9 @@ just write the columns.
 ## Part 2 — The forward pass, one operation at a time
 
 We follow `Attention.forward_with_trace`
-([`attention.py:243`](../../../qwenmoe/model/attention.py#L243)). The
+([`attention.py:243`](../../../qwenmoe/model/attention.py#L246)). The
 production path is `Attention.forward`
-([`attention.py:147`](../../../qwenmoe/model/attention.py#L147)), which runs
+([`attention.py:147`](../../../qwenmoe/model/attention.py#L150)), which runs
 the same maths through one fused `F.scaled_dot_product_attention` kernel;
 §5 shows the two agree to $3\times10^{-8}$ here.
 
@@ -281,7 +281,7 @@ the same maths through one fused `F.scaled_dot_product_attention` kernel;
 
 ### Step 1 — Project `x` into queries, keys, values
 
-Code ([`attention.py:258-260`](../../../qwenmoe/model/attention.py#L258)):
+Code ([`attention.py:258-260`](../../../qwenmoe/model/attention.py#L261)):
 
 ```python
 q = self.w_q(x).view(batch, seq_len, self.n_heads, self.head_dim).transpose(1, 2)
@@ -343,7 +343,7 @@ $k^{(0)}$ and $v^{(0)}$ exactly the matrices from Step 1.
 These are the real module's `trace["q_pre_norm"]` and
 `trace["k_pre_norm"]` — captured here, *before* the norm, only because
 `qk_norm=True`
-([`attention.py:265-267`](../../../qwenmoe/model/attention.py#L265)):
+([`attention.py:265-267`](../../../qwenmoe/model/attention.py#L268)):
 
 ```
 q_pre_norm  head 0: [[1,1,1,1],  [3,0,4,0],  [2,2,0,0]]
@@ -358,9 +358,9 @@ k_pre_norm        : [[2,0,0,0],  [0,2,2,2],  [1,1,1,1]]
 
 ### Step 3 — QK-norm  ← the operation this whole document is about
 
-Code ([`attention.py:266-270`](../../../qwenmoe/model/attention.py#L266),
+Code ([`attention.py:266-270`](../../../qwenmoe/model/attention.py#L269),
 `forward_with_trace`; identical logic at
-[`attention.py:204-206`](../../../qwenmoe/model/attention.py#L204) in
+[`attention.py:204-206`](../../../qwenmoe/model/attention.py#L207) in
 `forward`):
 
 ```python
@@ -569,7 +569,7 @@ $$
 
 ### Step 4 — Positional transform
 
-Code ([`attention.py:272`](../../../qwenmoe/model/attention.py#L272)):
+Code ([`attention.py:272`](../../../qwenmoe/model/attention.py#L275)):
 `q, k = self.positional.apply_to_qk(q, k, positions)`.
 
 Our spine uses `positional_scheme="nope"`, whose `apply_to_qk` returns
@@ -585,7 +585,7 @@ spec fixes norm-then-positional for *all* schemes.
 
 ### Step 5 — GQA: replicate K and V up to `n_heads`
 
-Code ([`attention.py:275-277`](../../../qwenmoe/model/attention.py#L275)):
+Code ([`attention.py:275-277`](../../../qwenmoe/model/attention.py#L278)):
 
 ```python
 if self.n_rep > 1:
@@ -617,7 +617,7 @@ $$
 
 > The fused `forward` path skips this copy: `enable_gqa=True` makes the
 > SDPA kernel broadcast KV head $\lfloor h / r\rfloor$ into query head $h$
-> internally ([`attention.py:222`](../../../qwenmoe/model/attention.py#L222)).
+> internally ([`attention.py:222`](../../../qwenmoe/model/attention.py#L225)).
 > Same maths, no `[A, A]` tensor. See
 > [`021-fused-attention-sdpa.md`](021-fused-attention-sdpa.md) §3.
 
@@ -625,7 +625,7 @@ $$
 
 ### Step 6 — Raw attention scores $q' {k'}^{\top}$
 
-Code ([`attention.py:279`](../../../qwenmoe/model/attention.py#L279)):
+Code ([`attention.py:279`](../../../qwenmoe/model/attention.py#L283)):
 `scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)`. This step
 is the matrix multiply `q @ k.transpose(-2, -1)`; the $\div\sqrt{d_k}$ is
 Step 7.
@@ -725,7 +725,7 @@ covered in [`004-attention-gqa.md`](../qwen-moe-from-scratch/004-attention-gqa.m
 
 ### Step 8 — The causal mask
 
-Code ([`attention.py:286-289`](../../../qwenmoe/model/attention.py#L286)):
+Code ([`attention.py:286-289`](../../../qwenmoe/model/attention.py#L292)):
 
 ```python
 causal_mask = torch.triu(torch.full((seq_len, seq_len), float("-inf")), diagonal=1)
@@ -760,7 +760,7 @@ $$
 
 ### Step 9 — Softmax
 
-Code ([`attention.py:291`](../../../qwenmoe/model/attention.py#L291)):
+Code ([`attention.py:291`](../../../qwenmoe/model/attention.py#L297)):
 `probs = F.softmax(scores, dim=-1)` — independently on each row.
 
 **Definition.** For a row of scores $z = [z_1, \dots, z_S]$,
@@ -839,7 +839,7 @@ Every row sums to $1$; matches `trace["attn_scores_post_softmax"]`.
 
 ### Step 10 — Weighted sum with the values
 
-Code ([`attention.py:293`](../../../qwenmoe/model/attention.py#L293)):
+Code ([`attention.py:293`](../../../qwenmoe/model/attention.py#L299)):
 `out = probs @ v` — per head, $(3\times3)(3\times4) = (3\times4)$. Row $i$
 is $\sum_j p_{i,j} v_j$, the attention-weighted average of the value
 vectors. $v_0 = [1,0,0,0]$, $v_1 = [0,1,0,0]$, $v_2 = [1,1,1,0]$.
@@ -890,7 +890,7 @@ $$\text{out}^{(1)} = \begin{bmatrix}
 
 ### Step 11 — Concatenate the heads and project out
 
-Code ([`attention.py:295-296`](../../../qwenmoe/model/attention.py#L295)):
+Code ([`attention.py:295-296`](../../../qwenmoe/model/attention.py#L301)):
 
 ```python
 out = out.transpose(1, 2).contiguous().view(batch, seq_len, self.n_heads * self.head_dim)
@@ -1110,7 +1110,7 @@ scheme-dependent placement.
 
 **Consequence for the trace.** `forward_with_trace` captures
 `trace["q"]`/`trace["k"]` *after* the norm but *before* RoPE
-([`attention.py:270`](../../../qwenmoe/model/attention.py#L270)), and
+([`attention.py:270`](../../../qwenmoe/model/attention.py#L273)), and
 `trace["q_pre_norm"]`/`["k_pre_norm"]` before both — so the visualiser can
 show the normalization and the rotation as two separate animated steps.
 The same-position ("diagonal") scores are identical between the `rope` and
@@ -1123,8 +1123,8 @@ equals the nope diagonal to $10^{-6}$).
 
 ## Part 5 — The fused path computes the identical thing
 
-`Attention.forward` ([`attention.py:147`](../../../qwenmoe/model/attention.py#L147))
-applies QK-norm at [`attention.py:204-206`](../../../qwenmoe/model/attention.py#L204)
+`Attention.forward` ([`attention.py:147`](../../../qwenmoe/model/attention.py#L150))
+applies QK-norm at [`attention.py:204-206`](../../../qwenmoe/model/attention.py#L207)
 — the same two lines — then hands $q'$, $k'$, $v$ to
 `F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)`,
 which fuses Steps 5–10 into one kernel (`is_causal=True` supplies Step 8's
@@ -1191,7 +1191,7 @@ $\approx 0.005\%$. The scale-invariance property (§3.2) does not depend on
 $d_k$, so the cost stays negligible at every size.
 
 When `qk_norm=False`, `q_norm`/`k_norm` **are not constructed at all**
-([`attention.py:142-145`](../../../qwenmoe/model/attention.py#L142)) — not
+([`attention.py:142-145`](../../../qwenmoe/model/attention.py#L145)) — not
 even as unused attributes (`verify_022_qk_norm.py` §7 asserts
 `not hasattr(attn, "q_norm")`). A pre-spec config is bit-for-bit
 unchanged.
@@ -1366,7 +1366,7 @@ running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| QK-norm: RMSNorm on q, k | [022 · Part 3 — Why bound the logit: Cauchy–Schwarz, on ...](022-qk-norm.md#part-3--why-bound-the-logit-cauchyschwarz-on-this-examples-numbers) | [journal 022](../../../journey_of_a_model/moe-modernization/022-qk-norm.md) | [`qwenmoe/model/attention.py:144`](../../../qwenmoe/model/attention.py#L144) |
+| QK-norm: RMSNorm on q, k | [022 · Part 3 — Why bound the logit: Cauchy–Schwarz, on ...](022-qk-norm.md#part-3--why-bound-the-logit-cauchyschwarz-on-this-examples-numbers) | [journal 022](../../../journey_of_a_model/moe-modernization/022-qk-norm.md) | [`qwenmoe/model/attention.py:147`](../../../qwenmoe/model/attention.py#L150) |
 
 **Verified by:** [`verify_022_qk_norm.py`](verify_022_qk_norm.py) (`uv run python docs/math/moe-modernization/verify_022_qk_norm.py`); latest results in [verify-status.md](../verify-status.md).
 

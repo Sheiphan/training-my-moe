@@ -126,7 +126,7 @@ flowchart TB
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [064 Capacity, overload and faults](064-capacity-overload-and-faults.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [064 Capacity, overload and faults](064-capacity-overload-and-faults.md) · next: [067 Importing a real mixture-of-experts](067-granite-import.md) →
 
 **This doc adds to the architecture:** what bf16 rounds (8 significant bits), RoPE frequencies rounded by a dtype move and what that does to an attention score and to Qwen3's perplexity (+0.27% against +0.20% fixed), why a bf16 cumulative sum can draw only 506 of 1,000 equal tokens (34% and 87% of the mass lost on random logits), time per token by events against tokens, and the half-precision correctness criterion: the engine's logit error against float32 held to twice the plain model's. (Code: `qwenmoe/model/positional.py, qwenmoe/model/generate.py, qwenmoe/infer/smoke.py`.)
 

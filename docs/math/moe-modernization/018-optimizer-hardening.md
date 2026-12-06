@@ -149,7 +149,7 @@ every step. `batch = 1`, `seq_len = 3`.
 ### 1.3 The training config
 
 The Task-2 knobs, from `TrainConfig`
-([`config.py:103–147`](../../../qwenmoe/config.py#L117)):
+([`config.py:103–147`](../../../qwenmoe/config.py#L135)):
 
 | field | value | was (PyTorch default) | role |
 |---|---|---|---|
@@ -166,7 +166,7 @@ Plus, for the concrete step traced in Parts 4–6: `lr = 0.1`,
 [010 Part 3](../qwen-moe-from-scratch/010-training-loop.md#part-3--the-learning-rate-schedule)).
 
 `config.py`'s `__post_init__` validates every knob
-([`config.py:149–189`](../../../qwenmoe/config.py#L163)): `betas` both in
+([`config.py:149–189`](../../../qwenmoe/config.py#L181)): `betas` both in
 `(0, 1)`, `adam_eps > 0`, `weight_decay ≥ 0`, `grad_clip_norm > 0`.
 
 ```
@@ -343,7 +343,7 @@ Check the scalar arithmetic by hand:
 ### 2.5 Compute — the tied `lm_head`, and why it lands in `no_decay`
 
 `tie_word_embeddings=True` (the default) makes
-[`QwenMoEModel.__init__`](../../../qwenmoe/model/transformer.py#L54) do:
+[`QwenMoEModel.__init__`](../../../qwenmoe/model/transformer.py#L57) do:
 
 ```python
 self.embedding = nn.Embedding(config.vocab_size, config.d_model)   # constructed 1st

@@ -176,9 +176,9 @@ experts, so the **batch as a whole** looks perfectly balanced.
 
 `ModelConfig.__post_init__` validates $1\le K_r\le N_r$ and
 $n_{\text{shared}}\ge0$
-([`config.py:68-76`](../../../qwenmoe/config.py#L75)); `seq_balance_loss_weight`
+([`config.py:68-76`](../../../qwenmoe/config.py#L83)); `seq_balance_loss_weight`
 itself is only checked `>= 0`
-([`config.py:91-93`](../../../qwenmoe/config.py#L98)) — the interesting gating
+([`config.py:91-93`](../../../qwenmoe/config.py#L106)) — the interesting gating
 (`> 0`, and "does the balancer even support this") happens in
 `_add_seq_balance_loss`, Step 7 below.
 

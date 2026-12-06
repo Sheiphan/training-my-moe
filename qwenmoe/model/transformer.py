@@ -51,6 +51,9 @@ class QwenMoEModel(nn.Module):
     def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
+        # inference task 26: scalars a pretrained Granite MoE multiplies in; 1.0 (default) skips the operation entirely.
+        self.embedding_multiplier = config.embedding_multiplier
+        self.logits_scaling = config.logits_scaling
         self.embedding = nn.Embedding(config.vocab_size, config.d_model)
         self.blocks = nn.ModuleList(TransformerBlock(config) for _ in range(config.n_layers))
         self.final_norm = RMSNorm(config.d_model)
@@ -152,6 +155,8 @@ class QwenMoEModel(nn.Module):
         document_mask = build_document_mask(segment_ids) if segment_ids is not None else None
 
         x = self.embedding(input_ids)
+        if self.embedding_multiplier != 1.0:        # inference task 26 (Granite); 1.0 leaves the default path untouched
+            x = x * self.embedding_multiplier
         aux_losses = []
         for i, block in enumerate(self.blocks):
             x, aux_loss = block(
@@ -168,6 +173,8 @@ class QwenMoEModel(nn.Module):
         trunk_hidden = x  # pre-final-norm residual stream -- MTP depth 1's input
         normed = self.final_norm(x)
         logits = self.lm_head(normed)
+        if self.logits_scaling != 1.0:
+            logits = logits / self.logits_scaling
         combined_aux_loss = torch.stack(aux_losses).mean() if aux_losses else None
         extras: dict = {"aux_loss": combined_aux_loss}
         if return_hidden:
@@ -239,6 +246,8 @@ class QwenMoEModel(nn.Module):
         positions = torch.arange(seq_len, device=input_ids.device)
 
         embeddings = self.embedding(input_ids)
+        if self.embedding_multiplier != 1.0:        # the traced "embeddings" are what the first block consumes
+            embeddings = embeddings * self.embedding_multiplier
         x = embeddings
         layer_traces: list[LayerTrace] = []
         for block in self.blocks:
@@ -247,6 +256,8 @@ class QwenMoEModel(nn.Module):
 
         final_norm_output = self.final_norm(x)
         logits = self.lm_head(final_norm_output)
+        if self.logits_scaling != 1.0:
+            logits = logits / self.logits_scaling
         probs = F.softmax(logits[0, -1], dim=-1)
 
         bundle = TraceBundle(

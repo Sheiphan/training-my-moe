@@ -983,7 +983,7 @@ algebra (Step 5 with $r \ne 0$), reduces to the old curve at $r = 0$
 
 - **What clamps `min_lr_ratio` and `decay_fraction` to sane values?**
   `TrainConfig.__post_init__`
-  ([`config.py:182-185`](../../../qwenmoe/config.py#L196)): `min_lr_ratio` ∈
+  ([`config.py:182-185`](../../../qwenmoe/config.py#L214)): `min_lr_ratio` ∈
   `[0, 1]`, `decay_fraction` ∈ `(0, 1]`. `lr_multiplier` itself does not
   re-validate — a direct call with `decay_fraction = 5.0` would give
   `decay_steps = max(1, round(5·T))` = a window longer than the whole

@@ -261,7 +261,7 @@ $$\texttt{total} - \texttt{active} = \sum_{\ell}(E-k)\cdot P_{\text{expert}} \;\
 
 And $E\ge k$ is not merely typical — it is **enforced** at
 `ModelConfig` construction time:
-[`config.py:72–75`](../../../qwenmoe/config.py#L79) raises `ValueError` the
+[`config.py:72–75`](../../../qwenmoe/config.py#L87) raises `ValueError` the
 moment `top_k > n_routed_experts`. So for every `QwenMoEModel` this
 codebase can actually build, `total ≥ active` is guaranteed, with equality
 **iff** $k=E$ (every routed expert fires on every token — the MoE

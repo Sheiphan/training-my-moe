@@ -40,7 +40,7 @@ We
    measuring at all (§0),
 2. fix one tiny input and reuse doc 022's exact weights unchanged (§1),
 3. walk `Attention.forward_with_trace`
-   ([`attention.py:243`](../../../qwenmoe/model/attention.py#L243)) only as
+   ([`attention.py:243`](../../../qwenmoe/model/attention.py#L246)) only as
    far as `attn_scores_pre_mask` — the tensor the metric consumes — then
    derive and compute, digit by digit, the three *new* operations journal
    036 performs on it: `attn_logit_std`, `attn_logit_absmax`, and
@@ -216,16 +216,16 @@ These seven steps are [`022-qk-norm.md`](022-qk-norm.md) §Part 2 Steps
 1–7 verbatim (project into $q,k,v$ → split into heads → QK-norm (if on) →
 positional transform (`nope`: no-op) → GQA replicate $k,v$ → raw scores
 $q'{k'}^{\top}$ → scale by $1/\sqrt{d_k}$), executed at
-[`attention.py:258-284`](../../../qwenmoe/model/attention.py#L258). We do
+[`attention.py:258-284`](../../../qwenmoe/model/attention.py#L261). We do
 not re-derive them; we need only their **output**, captured by the code
 as `trace["attn_scores_pre_mask"]` at
-[`attention.py:284`](../../../qwenmoe/model/attention.py#L284) — *before*
+[`attention.py:284`](../../../qwenmoe/model/attention.py#L290) — *before*
 the causal mask (line 229) and *before* softmax (line 231), so a value at
 position $(i,j)$ with $j>i$ ("attending to the future") is included in
 this measurement even though the model itself will mask it to $-\infty$
 downstream. (There is no ALiBi bias step in this example — `nope` returns
 `None` from `attention_bias`. When ALiBi *is* active, its additive bias
-is folded in at [`attention.py:282-283`](../../../qwenmoe/model/attention.py#L282),
+is folded in at [`attention.py:282-283`](../../../qwenmoe/model/attention.py#L288),
 *before* line 224's capture — so for an ALiBi model, `attn_logit_std`
 measures the content score *plus* the fixed distance penalty, not the raw
 content score alone. Worth knowing if you ever compare an ALiBi run's
@@ -497,7 +497,7 @@ loading pattern `scripts/export_trace.py::_build_variant_data` uses
 ([`export_trace.py:229-238`](../../../scripts/export_trace.py#L229)):
 `load_checkpoint` → `QwenMoEModel(cfg)` → `load_state_dict` → tokenizer
 from `checkpoint["tokenizer_meta"]` → `model.forward_with_trace(ids)`
-([`transformer.py:219`](../../../qwenmoe/model/transformer.py#L219), which
+([`transformer.py:219`](../../../qwenmoe/model/transformer.py#L226), which
 runs `_layer_stats`'s exact same formula on `bundle.layers[i]
 .attn_scores_pre_mask` for `i` in `0..5`).
 

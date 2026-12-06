@@ -197,7 +197,7 @@ intermediates.
 
 > The isolated `Muon.step` in Parts 4–5 uses $\eta = 0.1$ purely so the
 > weight visibly moves on one step; the project default is `muon_lr = 0.02`
-> ([`config.py:139`](../../../qwenmoe/config.py#L139)), and Part 6 uses
+> ([`config.py:139`](../../../qwenmoe/config.py#L157)), and Part 6 uses
 > $0.04$ to make the two-learning-rate schedule legible. All three are
 > real; none changes the derivation.
 

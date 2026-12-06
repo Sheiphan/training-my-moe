@@ -208,7 +208,7 @@ def build_document_mask(segment_ids: torch.Tensor) -> torch.Tensor:
 `segment_ids` must be exactly 2-axis, `(batch, seq_len)`. Ours is
 `(1, 3)` ✓. This function is never called on anything else — the only
 caller, `QwenMoEModel.forward`, always hands it the trainer's `(batch,
-seq_len)` tensor directly ([`transformer.py:147`](../../../qwenmoe/model/transformer.py#L147)).
+seq_len)` tensor directly ([`transformer.py:147`](../../../qwenmoe/model/transformer.py#L150)).
 
 ### Step 2 — `same_document`, and what broadcasting means (L67)
 
@@ -326,9 +326,9 @@ a token belongs to" has nothing to do with which head is looking at it.
 ## Part 3 — Folding it into `Attention.forward`
 
 Doc 021 Part 2 already walked the branch structure of `Attention.forward`
-([`attention.py:210-241`](../../../qwenmoe/model/attention.py#L210)) for
+([`attention.py:210-241`](../../../qwenmoe/model/attention.py#L213)) for
 `document_mask=None`. Reproduced with the new argument (`document_mask`
-first appears at [`attention.py:148`](../../../qwenmoe/model/attention.py#L148)):
+first appears at [`attention.py:148`](../../../qwenmoe/model/attention.py#L151)):
 
 ```python
 key_positions = torch.arange(kv_len, device=x.device)                       # L166
@@ -512,7 +512,7 @@ $$
 ### Step 4 — concat heads, then $W_O$
 
 `transpose(1,2).contiguous().view(...)` concatenates head 0 then head 1 for
-each token ([`attention.py:240`](../../../qwenmoe/model/attention.py#L240)):
+each token ([`attention.py:240`](../../../qwenmoe/model/attention.py#L243)):
 
 $$\text{concat} = \begin{bmatrix} 1&1&1&1\\ 2&1&2&1\\ 2&0.5&2&0.804430 \end{bmatrix}$$
 
@@ -651,7 +651,7 @@ with `torch.equal`, i.e. every bit) matches §6.2. Two opposite, both
 
 ## Part 7 — `MLAAttention.forward` gets the same treatment
 
-`MLAAttention.forward` ([`attention.py:374-432`](../../../qwenmoe/model/attention.py#L374))
+`MLAAttention.forward` ([`attention.py:374-432`](../../../qwenmoe/model/attention.py#L380))
 takes the identical shape of branch (structurally simpler — no ALiBi
 branch, since MLA always applies its own decoupled RoPE; see doc 021 Part
 7):
@@ -696,7 +696,7 @@ $e^{-\infty}=0$, likewise architecture-agnostic).
 
 ### 8.1 `QwenMoEModel.forward` builds it once
 
-([`transformer.py:91-127`](../../../qwenmoe/model/transformer.py#L91), relevant lines:)
+([`transformer.py:91-127`](../../../qwenmoe/model/transformer.py#L94), relevant lines:)
 
 ```python
 document_mask = build_document_mask(segment_ids) if segment_ids is not None else None  # L117
@@ -727,7 +727,7 @@ n_layers = 2; build_document_mask called 1 time(s) per forward()
 
 ### 8.2 `TransformerBlock.forward` passes it straight through
 
-([`block.py:31-36`](../../../qwenmoe/model/block.py#L37)):
+([`block.py:31-36`](../../../qwenmoe/model/block.py#L40)):
 
 ```python
 def forward(self, x, positions, kv_cache=None, document_mask=None):

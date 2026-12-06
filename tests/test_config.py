@@ -73,6 +73,8 @@ def test_model_config_modernization_defaults_are_pre_spec_behavior():
     assert cfg.mtp_depth == 0
     assert cfg.init_std == pytest.approx(0.02)
     assert cfg.ffn_type == "moe"   # inference spec task 8a: dense FFN is opt-in
+    # inference spec task 26: Granite's four scalars are opt-in
+    assert (cfg.attention_scale, cfg.embedding_multiplier, cfg.residual_multiplier, cfg.logits_scaling) == (None, 1.0, 1.0, 1.0)
 
 
 def test_train_config_modernization_defaults():
