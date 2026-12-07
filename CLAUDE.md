@@ -12,7 +12,7 @@ A Qwen-/DeepSeek-V2-era Mixture-of-Experts decoder-only transformer written from
 
 ```bash
 uv sync
-uv run pytest -q                              # ~1700 tests
+uv run pytest -q                              # ~1750 tests
 uv run pytest tests/test_moe.py -q            # one file
 uv run pytest tests/test_moe.py::test_name -q # one test
 
@@ -33,7 +33,9 @@ uv run python scripts/bench_infer.py --checkpoint <ckpt> --device mps      # bas
 uv run python scripts/profile_decode.py --checkpoint <ckpt>                # where one decode step goes
 # one benchmark per feature, same flags: scripts/bench_batch.py, bench_paged.py, bench_engine.py, bench_engine_overhead.py, bench_chunked.py, bench_prefix.py, bench_streaming.py, bench_speculative.py, quantize.py (task 16: perplexity, bytes, speed per quantization variant), bench_moe.py (task 17: experts touched, imbalance, estimated EP cost, gather path), bench_server.py (task 18: HTTP against in-process), load_test.py (task 23: open-loop sweep, overload, injected faults), capacity_plan.py (replicas from a measured curve; refuses to extrapolate) and replay.py (one workload file against ours / vLLM / SGLang). serve.py and the benchmarks take `--dtype float32|bfloat16`
 uv run python scripts/serve.py --checkpoint <ckpt> --device mps --port 8000   # task 18: HTTP server; SIGTERM drains; task 23 adds --stall-timeout-s (watchdog), --socket-timeout-s, --send-buffer-bytes
-uv run pytest tests/test_engine_matrix.py -q                               # the engine == generate() across every configuration
+uv run pytest tests/test_engine_matrix.py -q                               # the engine == generate() across every configuration (also on a Granite-shaped MoE)
+uv run --group realmodel python scripts/hf_parity.py --hf-dir <Granite-3.0-1B-A400M folder>   # tasks 26-27: our model and engine against transformers on real weights, fp32
+uv run --group realmodel python scripts/bench_moe.py --hf-dir <Granite folder> --device mps    # task 28: MoE measurements on the real router (--only picks sections; the stack section times the per-step expert copy)
 uv run python scripts/gpu_smoke.py --tiny --device mps                     # the same on this machine's device, float32 and bfloat16 (task 5/19 preparation)
 uv run --group realmodel python scripts/gpu_session.py ours --hf-dir <Qwen3-1.7B folder> [--checkpoint <ckpt>] --device mps --quick --max-seq-len 512 --name rehearsal   # the whole GPU session, small (--hf-dir: the model measured and compared; --checkpoint: our 300M model, correctness only); docs/runbook-gpu-session.md
 uv run python scripts/watch_run.py runs/<name> [--once]       # health check of a live run's logs/train.jsonl

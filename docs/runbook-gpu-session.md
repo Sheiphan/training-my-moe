@@ -35,7 +35,7 @@
    cache before activations, and any 16 GB card should hold it; **not measured**. vLLM and SGLang reserve a fraction of GPU memory by default, so run them one at a
    time and not beside our server. Disk: the model, the 300M checkpoint (4.05 GB) and two engine environments (**not measured**; budget generously, 100 GB or
    more). The open-engine installers expect a recent CUDA driver: check each project's current requirement against `nvidia-smi` first.
-   DeepSeek-V2-Lite (15.7B, a 40 GB card per its model card) is no longer the comparison model; it is a candidate for Phase 6 (task 25).
+   DeepSeek-V2-Lite (15.7B, a 40 GB card per its model card) is no longer the comparison model, and Phase 6 did not choose it either: the real MoE is Granite-3.0-1B-A400M (journal 066), measured on the laptop in journals 067-070; running it on a GPU and in vLLM/SGLang is spec task 29, not done.
 
 ## On the machine
 
