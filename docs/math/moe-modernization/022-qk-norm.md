@@ -1366,7 +1366,7 @@ running example, rerun it.*
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| QK-norm: RMSNorm on q, k | [022 · Part 3 — Why bound the logit: Cauchy–Schwarz, on ...](022-qk-norm.md#part-3--why-bound-the-logit-cauchyschwarz-on-this-examples-numbers) | [journal 022](../../../journey_of_a_model/moe-modernization/022-qk-norm.md) | [`qwenmoe/model/attention.py:147`](../../../qwenmoe/model/attention.py#L150) |
+| QK-norm: RMSNorm on q, k | [022 · Part 3 — Why bound the logit: Cauchy–Schwarz, on ...](022-qk-norm.md#part-3--why-bound-the-logit-cauchyschwarz-on-this-examples-numbers) | [journal 022](../../../journey_of_a_model/moe-modernization/022-qk-norm.md) | [`qwenmoe/model/attention.py:147`](../../../qwenmoe/model/attention.py#L147) |
 
 **Verified by:** [`verify_022_qk_norm.py`](verify_022_qk_norm.py) (`uv run python docs/math/moe-modernization/verify_022_qk_norm.py`); latest results in [verify-status.md](../verify-status.md).
 

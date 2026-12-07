@@ -254,7 +254,7 @@ close(0.643914 + 0.236883, 0.880797, 1e-6, "top-2 mass")
 print("Granite:", [round(v, 6) for v in granite_w.tolist()], " ours:", [round(v, 6) for v in ours_w[0].tolist()])
 
 # =========================================================================================================
-hr("Part 7 -- Granite's parameters and the loader's memory (DERIVED from config.json, journal 066; not measured)")
+hr("Part 7 -- Granite's parameters and the loader's memory (DERIVED from config.json; MEASURED inputs from journal 068 pinned)")
 # =========================================================================================================
 V, d, L, E, k, f, H, KV = 49152, 1024, 24, 32, 8, 512, 16, 8
 hd = d // H
@@ -267,10 +267,19 @@ file_bytes = (total + V * d) * 4                                   # the file is
 model_fp32 = total * 4
 largest_tensor = max(V * d, E * 2 * f * d) * 4                     # embedding / lm_head (50,331,648 values), input_linear (16,777,216)
 print(f"file (fp32, incl. stored lm_head) {file_bytes / GIB:.2f} GiB   fp32 model {model_fp32 / GIB:.2f} GiB   largest single tensor {largest_tensor / 2**20:.0f} MiB")
-old_peak = file_bytes + model_fp32                                  # whole file read, then an fp32 model built
 new_peak = model_fp32 + 2 * V * d * 4                               # model + the held lm_head copy + the tensor being read
-print(f"old loader peak (file + fp32 model)           {old_peak / GIB:.2f} GiB")
-print(f"streaming loader peak (model + 2 tensors)     {new_peak / GIB:.2f} GiB   (the model in bf16 would be {total * 2 / GIB:.2f} GiB)")
-assert round(old_peak / GIB, 1) == 10.1 and round(new_peak / GIB, 2) == 5.35
+print(f"streaming loader, derived: model + 2 tensors = {new_peak / GIB:.2f} GiB (fp32); bf16 upper bound {(total * 2 + 2 * V * d * 4) / GIB:.2f} GiB")
+assert round(new_peak / GIB, 2) == 5.35
+# MEASURED 2026-12-07 on this laptop, Granite-3.0-1B-A400M, real weights, `/usr/bin/time -l .venv/bin/python` (peak memory footprint, bytes).
+# Not re-run here (they need the 5.2 GiB download); pinned, and every ratio below is recomputed from them.
+MEASURED = {"stream_fp32": 5_755_753_296, "old_fp32": 5_729_805_024, "stream_bf16": 2_973_666_184,
+            "old_bf16": (6_315_775_160, 6_644_553_128)}
+for k, v in MEASURED.items():
+    vs = v if isinstance(v, tuple) else (v,)
+    print(f"  measured {k:12s} " + "  ".join(f"{b / GIB:.2f} GiB" for b in vs))
+assert abs(MEASURED["stream_fp32"] / GIB - new_peak / GIB) < 0.02          # the derivation holds for the streaming loader
+assert abs(MEASURED["stream_fp32"] - MEASURED["old_fp32"]) / MEASURED["stream_fp32"] < 0.01     # no saving in fp32: the file is mapped, not copied
+assert all(2.1 < b / MEASURED["stream_bf16"] < 2.3 for b in MEASURED["old_bf16"])               # the saving is for a narrower target
+print("  the old loader's 10.13 GiB (file + fp32 model) was wrong: the file is mapped, so it is not in the footprint")
 
 print("\nAll Part 1-7 assertions passed.")

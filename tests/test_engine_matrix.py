@@ -13,17 +13,25 @@ using its feature proves nothing (a prefix cache that never hits, a drafter that
 feature ran: that is what separates this matrix from the per-feature files, which each test their feature alone.
 
 The one combination the engine refuses, MTP with prefix caching, is in the matrix as a refusal.
+
+Model axis (inference spec task 27, journal 068): the same matrix runs on a tiny random model of **Granite-3.0 MoE's shape** (no
+shared expert, top-3 of 8, tied embeddings, and all four of its scalars not 1), with a further axis, the small-batch expert path
+(`moe_gather_threshold`), and with int8/int4 weight and int8 KV quantization, whose oracle is `generate()` on the same
+quantized model. Granite has no MTP head, so its combinations stop at off / ngram.
 """
 import itertools
 
 import pytest
+import torch.nn as nn
 
 from qwenmoe.config import EngineConfig
 from qwenmoe.infer.batch import generate_batch
 from qwenmoe.infer.engine import Engine
 from qwenmoe.infer.paged_cache import BlockPool
+from qwenmoe.infer.quant import QuantLinear, quantize_model
 from qwenmoe.infer.request import SamplingParams
 from tests.test_infer_batch import TOK, model_for, solo
+from tests.test_moe_inference import Spy
 
 N_NEW = 10
 BS = 4
@@ -42,11 +50,11 @@ COMBOS = [(chunked, prefix, spec, pool) for chunked, prefix, spec, pool
           if not (spec == "mtp" and prefix)]
 
 
-def engine_config(model, chunked, prefix, spec, blocks):
+def engine_config(model, chunked, prefix, spec, blocks, **extra):
     cap = model.config.max_seq_len
     return EngineConfig(block_size=BS, num_blocks=blocks, max_num_seqs=4, max_num_batched_tokens=cap,
                         chunked_prefill=chunked, prefill_chunk_tokens=5 if chunked else cap, prefix_caching=prefix,
-                        speculative=spec, num_draft_tokens=3)
+                        speculative=spec, num_draft_tokens=3, **extra)
 
 
 def oracle(model, prompts=PROMPTS, n=N_NEW):
@@ -63,10 +71,10 @@ def truth(mtp_model):
     return oracle(mtp_model)
 
 
-@pytest.mark.parametrize("chunked,prefix,spec,pool", COMBOS)
-def test_every_configuration_reproduces_generate(mtp_model, truth, chunked, prefix, spec, pool):
-    model = mtp_model
-    eng = Engine.from_model(model, engine_config(model, chunked, prefix, spec, POOLS[pool]))
+def check_configuration(model, truth, chunked, prefix, spec, pool, **extra):
+    """Run `PROMPTS` through an engine with this configuration; every request must equal `truth` and every feature that is on must
+    have run. Returns the engine and the requests."""
+    eng = Engine.from_model(model, engine_config(model, chunked, prefix, spec, POOLS[pool], **extra))
     reqs = [eng.add_request(TOK.encode(p), SamplingParams(max_new_tokens=N_NEW)) for p in PROMPTS]
     eng.run_until_idle()
 
@@ -86,6 +94,110 @@ def test_every_configuration_reproduces_generate(mtp_model, truth, chunked, pref
         assert eng.spec_stats() == {}
     if pool == "tight":
         assert sum(r.n_preemptions for r in reqs) > 0, "the tight pool never preempted, so recompute was not exercised"
+    return eng, reqs
+
+
+@pytest.mark.parametrize("chunked,prefix,spec,pool", COMBOS)
+def test_every_configuration_reproduces_generate(mtp_model, truth, chunked, prefix, spec, pool):
+    check_configuration(mtp_model, truth, chunked, prefix, spec, pool)
+
+
+# ---- the model axis: a tiny random Granite-3.0 MoE -----------------------------------------------------------
+
+GRANITE = dict(n_routed_experts=8, top_k=3, n_shared_experts=0, tie_word_embeddings=True, attention_scale=0.3,
+               embedding_multiplier=3.0, residual_multiplier=0.5, logits_scaling=2.0)
+GRANITE_COMBOS = [(chunked, prefix, spec, pool, gather) for chunked, prefix, spec, pool, gather
+                  in itertools.product([False, True], [False, True], ["off", "ngram"], POOLS, [0, 9])]
+
+
+@pytest.fixture(scope="module")
+def granite_model():
+    return model_for("gqa_rope", **GRANITE)
+
+
+@pytest.fixture(scope="module")
+def granite_truth(granite_model):
+    return oracle(granite_model)
+
+
+@pytest.mark.parametrize("chunked,prefix,spec,pool,gather", GRANITE_COMBOS)
+def test_every_configuration_reproduces_generate_on_granite(granite_model, granite_truth, monkeypatch, chunked, prefix, spec, pool, gather):
+    """The whole matrix, on a model with 8 experts, top-3, no shared expert and Granite's four scalars, with the small-batch expert
+    path (`moe_gather_threshold`) as one more axis. `gather` off must leave the grid path; on, the gather path must have run."""
+    spy = Spy(monkeypatch)
+    check_configuration(granite_model, granite_truth, chunked, prefix, spec, pool, moe_gather_threshold=gather)
+    assert spy.batched > 0 or gather > 0
+    if gather:
+        assert spy.gather > 0, "the gather path never ran, so this combination says nothing about it"
+    else:
+        assert spy.gather == 0 and spy.batched > 0
+
+
+def test_granite_scalars_are_not_inert_in_this_matrix(granite_model, granite_truth):
+    """If the four scalars changed nothing, the Granite axis would be the old model under another name."""
+    plain = model_for("gqa_rope", **{**GRANITE, "attention_scale": None, "embedding_multiplier": 1.0,
+                                       "residual_multiplier": 1.0, "logits_scaling": 1.0})
+    assert oracle(plain) != granite_truth
+
+
+def test_paged_and_contiguous_batched_generation_agree_with_generate_on_granite(granite_model):
+    want = solo(granite_model, PROMPTS[:4], N_NEW)
+    contiguous = generate_batch(granite_model, TOK, PROMPTS[:4], max_new_tokens=N_NEW, temperature=0, use_kv_cache=True)
+    paged = generate_batch(granite_model, TOK, PROMPTS[:4], max_new_tokens=N_NEW, temperature=0, use_kv_cache=True,
+                           kv_pool=BlockPool(64, BS))
+    assert contiguous == paged == want
+
+
+# ---- quantization on the Granite axis (the router is excluded by design) --------------------------------------
+
+@pytest.mark.parametrize("gather", [0, 9])
+@pytest.mark.parametrize("weight_quant,bits", [("int8", 8), ("int4", 4)])
+def test_a_quantized_granite_engine_equals_generate_on_that_model_under_every_feature(
+        granite_model, monkeypatch, weight_quant, bits, gather):
+    """The oracle for a quantized engine is `generate()` on the same quantized model (quantization changes the model, not the
+    engine). Chunked prefill, prefix cache, n-gram speculation, a pool that preempts, and the gather path, all at once."""
+    quantized, report = quantize_model(granite_model, bits, 16)
+    want = oracle(quantized)
+    spy = Spy(monkeypatch)
+    eng, _ = check_configuration(granite_model, want, True, True, "ngram", "tight", weight_quant=weight_quant,
+                                 quant_group_size=16, moe_gather_threshold=gather)
+    if gather:
+        assert spy.gather > 0
+    served = eng.runner.model
+    assert served is not granite_model and not any(isinstance(m, QuantLinear) for m in granite_model.modules())
+    for block in served.blocks:
+        # every expert matrix is quantized; the router is not, ever
+        assert isinstance(block.moe.router.gate, nn.Linear) and not isinstance(block.moe.router.gate, QuantLinear)
+        experts = [getattr(e, n) for e in block.moe.routed_experts for n in ("w_gate", "w_up", "w_down")]
+        assert len(experts) == 3 * 8 and all(isinstance(w, QuantLinear) for w in experts)
+    assert {name for name, _ in report.kept} >= {f"blocks.{i}.moe.router.gate" for i in range(granite_model.config.n_layers)}
+    assert report.bytes_after < report.bytes_before
+
+
+def test_a_quantized_granite_differs_from_the_unquantized_one_so_the_oracle_is_not_trivial(granite_model, granite_truth):
+    quantized, _ = quantize_model(granite_model, 4, 16)
+    assert oracle(quantized) != granite_truth
+
+
+def test_an_int8_kv_cache_on_granite_is_row_independent_and_survives_every_feature(granite_model):
+    """Solo == batched == chunked == prefix-cached == preempted == speculative == gather, on the int8 cache and int8 weights."""
+    base_cfg = dict(kv_quant="int8", weight_quant="int8", quant_group_size=16)
+
+    def run(prompts, chunked=False, prefix=False, spec="off", pool="ample", **extra):
+        eng = Engine.from_model(granite_model, engine_config(granite_model, chunked, prefix, spec, POOLS[pool], **base_cfg, **extra))
+        reqs = [eng.add_request(TOK.encode(p), SamplingParams(max_new_tokens=N_NEW)) for p in prompts]
+        eng.run_until_idle()
+        return [r.output_ids for r in reqs], eng, reqs
+
+    base, eng0, _ = run(PROMPTS)
+    assert all(c.kv_quant == "int8" for c in eng0.runner.caches)
+    for p, expect in zip(PROMPTS, base):
+        assert run([p])[0][0] == expect, p
+    for extra in (dict(chunked=True), dict(prefix=True), dict(spec="ngram"), dict(moe_gather_threshold=9), dict(pool="tight")):
+        got, eng, reqs = run(PROMPTS, **extra)
+        assert got == base, extra
+        assert eng.pool.n_used == 0
+    assert sum(r.n_preemptions for r in run(PROMPTS, pool="tight")[2]) > 0
 
 
 def test_the_ngram_drafter_gets_some_guesses_right_in_this_workload(mtp_model, truth):

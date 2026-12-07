@@ -37,7 +37,8 @@ the up rows second, `output_linear.weight` is `(experts, d_model, d_ff)`. They a
     lm_head.weight                                       checked equal to the embedding when embeddings are tied, not loaded
 
 Loading streams: one tensor at a time is read from the safetensors files and copied into a model built
-directly in the target dtype, so peak memory is the model plus one tensor, not the file plus an fp32 model.
+directly in the target dtype, so the memory it owns is the model in its final dtype plus the tensor being copied, not an fp32
+model first (journal 068: measured, that matters when the target is narrower than fp32; the file is mapped, never copied).
 
 `transformers`, `safetensors` and `tokenizers` are needed only here and are an opt-in
 dependency group: `uv sync --group realmodel`.
@@ -346,8 +347,9 @@ def load_qwen3(
     (dense Qwen3 and Granite MoE, chosen by `config.json`'s `model_type`; see `FAMILIES`) and refuses the rest.
 
     `dtype` is the dtype the model runs in. The model is built directly in that dtype and the file is read one tensor at
-    a time, so peak memory is the model plus one tensor. (Until task 26 the file was read whole and an fp32 model built
-    first, which would not fit for a real MoE; the weights end up the same: a copy into a `dtype` parameter rounds once,
+    a time, so the memory the process owns is the model in `dtype` plus one tensor. (Until task 26 an fp32 model was built first
+    and converted afterwards: 4 bytes per parameter even for a bf16 target. Measured on Granite, journal 068: the same footprint
+    for fp32, 2.77 GiB against 5.9-6.2 GiB for bf16. The weights end up the same: a copy into a `dtype` parameter rounds once,
     exactly as converting afterwards did.)"""
     directory = Path(directory)
     hf = json.loads((directory / "config.json").read_text())

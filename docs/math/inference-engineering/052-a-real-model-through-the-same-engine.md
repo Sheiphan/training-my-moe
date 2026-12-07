@@ -187,7 +187,7 @@ its config, has a head width of 128 against $2560/32=80$, so the importer refuse
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../../journey_of_a_model/inference-engineering/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:342`](../../../qwenmoe/infer/hf_import.py#L342) |
+| Real model: dense Qwen3-1.7B via hf_import | [052 · Part 4 — How far above its floor does each model ...](052-a-real-model-through-the-same-engine.md#part-4--how-far-above-its-floor-does-each-model-run-measured-one-session) | [journal 052](../../../journey_of_a_model/inference-engineering/052-a-real-model-through-the-same-engine.md) | [`qwenmoe/infer/hf_import.py:343`](../../../qwenmoe/infer/hf_import.py#L343) |
 
 **Verified by:** [`verify_052_a_real_model_through_the_same_engine.py`](verify_052_a_real_model_through_the_same_engine.py) (`uv run python docs/math/inference-engineering/verify_052_a_real_model_through_the_same_engine.py`); latest results in [verify-status.md](../verify-status.md).
 
