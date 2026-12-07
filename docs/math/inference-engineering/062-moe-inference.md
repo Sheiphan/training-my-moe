@@ -262,7 +262,7 @@ and ×1.00 to ×2.70 of *its own* active parameters' bytes.** The MoE's byte adv
 
 | component | math doc (section) | journal | code |
 |---|---|---|---|
-| MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path | [062 · Part 1 — How many experts does a batch touch? (HA...](062-moe-inference.md#part-1--how-many-experts-does-a-batch-touch-hand-then-computed) | [journal 062](../../../journey_of_a_model/inference-engineering/062-moe-inference.md) | [`qwenmoe/infer/moe_stats.py:38`](../../../qwenmoe/infer/moe_stats.py#L38) |
+| MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path | [062 · Part 1 — How many experts does a batch touch? (HA...](062-moe-inference.md#part-1--how-many-experts-does-a-batch-touch-hand-then-computed) | [journal 062](../../../journey_of_a_model/inference-engineering/062-moe-inference.md) | [`qwenmoe/infer/moe_stats.py:40`](../../../qwenmoe/infer/moe_stats.py#L40) |
 
 **Verified by:** [`verify_062_moe_inference.py`](verify_062_moe_inference.py) (`uv run python docs/math/inference-engineering/verify_062_moe_inference.py`); latest results in [verify-status.md](../verify-status.md).
 

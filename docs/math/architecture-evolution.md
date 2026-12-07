@@ -75,6 +75,7 @@ flowchart TB
     SERVE["Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain"]
     HALF["Half precision on a device: float32 positions and sampling, engine error against float32"]
     GRANITE["Real MoE import: Granite's four scalars, fused experts split, streaming loader"]
+    MOEREAL["MoE inference on real routing: experts touched from popularity, the N/k imbalance bound, the per-step expert-weight copy"]
   end
   subgraph G_tool["Analysis and tooling"]
     SCALE["Scaling utils: count_params, Chinchilla budget"]
@@ -189,6 +190,9 @@ flowchart TB
   REAL -.->|a second family in the same importer| GRANITE
   ROUTER -.->|same weights: softmax over top-k logits = renormalised top-k| GRANITE
   EXPERTS -.->|fused tensors split into per-expert w_gate / w_up / w_down| GRANITE
+  MOEINF -.->|the same measurements on a trained router| MOEREAL
+  GRANITE -.->|the real MoE that is measured| MOEREAL
+  EXPERTS -.->|the stacked expert weights copied every step| MOEREAL
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -200,7 +204,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD evaluation
   class SAMPLER,ROOF hardware
-  class CAP,STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE,HALF,GRANITE inference
+  class CAP,STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE,HALF,GRANITE,MOEREAL inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -269,10 +273,11 @@ flowchart TB
 | Prefix cache: chained block keys, verified hits, LRU | [057 · Part 1 — A block's key includes its parent (HAND)](inference-engineering/057-prefix-caching.md#part-1--a-blocks-key-includes-its-parent-hand) | [journal 057](../../journey_of_a_model/inference-engineering/057-prefix-caching.md) | [`qwenmoe/infer/prefix_cache.py:49`](../../qwenmoe/infer/prefix_cache.py#L49) |
 | Speculative decoding: draft, verify in one forward, roll back | [059 · Part 1 — One verify forward, committed by hand (H...](inference-engineering/059-speculative-decoding.md#part-1--one-verify-forward-committed-by-hand-hand) | [journal 059](../../journey_of_a_model/inference-engineering/059-speculative-decoding.md) | [`qwenmoe/infer/speculative.py:43`](../../qwenmoe/infer/speculative.py#L43) |
 | Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul | [061 · Part 1 — Four weights, by hand (HAND, then COMPUTED)](inference-engineering/061-quantization.md#part-1--four-weights-by-hand-hand-then-computed) | [journal 061](../../journey_of_a_model/inference-engineering/061-quantization.md) | [`qwenmoe/infer/quant.py:121`](../../qwenmoe/infer/quant.py#L121) |
-| MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path | [062 · Part 1 — How many experts does a batch touch? (HA...](inference-engineering/062-moe-inference.md#part-1--how-many-experts-does-a-batch-touch-hand-then-computed) | [journal 062](../../journey_of_a_model/inference-engineering/062-moe-inference.md) | [`qwenmoe/infer/moe_stats.py:38`](../../qwenmoe/infer/moe_stats.py#L38) |
+| MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path | [062 · Part 1 — How many experts does a batch touch? (HA...](inference-engineering/062-moe-inference.md#part-1--how-many-experts-does-a-batch-touch-hand-then-computed) | [journal 062](../../journey_of_a_model/inference-engineering/062-moe-inference.md) | [`qwenmoe/infer/moe_stats.py:40`](../../qwenmoe/infer/moe_stats.py#L40) |
 | Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](inference-engineering/063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:138`](../../qwenmoe/infer/server.py#L138) |
 | Half precision on a device: float32 positions and sampling, engine error against float32 | [065 · Part 1 — A bf16 number keeps 8 significant bits (...](inference-engineering/065-half-precision.md#part-1--a-bf16-number-keeps-8-significant-bits-hand) | [journal 065](../../journey_of_a_model/inference-engineering/065-preparing-for-the-gpu.md) | [`qwenmoe/infer/smoke.py:281`](../../qwenmoe/infer/smoke.py#L281) |
 | Real MoE import: Granite's four scalars, fused experts split, streaming loader | [067 · Part 1 — The attention scale is a softmax tempera...](inference-engineering/067-granite-import.md#part-1--the-attention-scale-is-a-softmax-temperature-hand-then-computed) | [journal 067](../../journey_of_a_model/inference-engineering/067-importing-granite-moe.md) | [`qwenmoe/infer/hf_import.py:200`](../../qwenmoe/infer/hf_import.py#L200) |
+| MoE inference on real routing: experts touched from popularity, the N/k imbalance bound, the per-step expert-weight copy | [069 · Part 4 — The prediction from each expert's own po...](inference-engineering/069-real-moe-inference.md#part-4--the-prediction-from-each-experts-own-popularity-hand-then-computed) | [journal 069](../../journey_of_a_model/inference-engineering/069-moe-inference-on-real-routing.md) | [`qwenmoe/infer/moe_stats.py:72`](../../qwenmoe/infer/moe_stats.py#L72) |
 
 ## Timeline
 

@@ -97,6 +97,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "CAP": ("Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog", 64, "infer", None),
     "HALF": ("Half precision on a device: float32 positions and sampling, engine error against float32", 65, "infer", None),
     "GRANITE": ("Real MoE import: Granite's four scalars, fused experts split, streaming loader", 67, "infer", None),
+    "MOEREAL": ("MoE inference on real routing: experts touched from popularity, the N/k imbalance bound, the per-step expert-weight copy", 69, "infer", None),
 }
 
 GROUPS = [
@@ -170,6 +171,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("QUANT", "HALF", "bf16, the one speedup: what it may round", DOT, None), ("ENGINE", "HALF", "checked against generate() on the device", DOT, None),
     ("REAL", "GRANITE", "a second family in the same importer", DOT, None), ("ROUTER", "GRANITE", "same weights: softmax over top-k logits = renormalised top-k", DOT, None),
     ("EXPERTS", "GRANITE", "fused tensors split into per-expert w_gate / w_up / w_down", DOT, None),
+    ("MOEINF", "MOEREAL", "the same measurements on a trained router", DOT, None), ("GRANITE", "MOEREAL", "the real MoE that is measured", DOT, None),
+    ("EXPERTS", "MOEREAL", "the stacked expert weights copied every step", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -330,6 +333,10 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     67: ("Importing a real mixture-of-experts", "Granite-3.0 MoE's four scalars on small numbers (an attention scale of 1/64 against 1/8 as a softmax temperature: weights (0.504999, 0.306297, 0.188704) against (0.981647, 0.017979, 0.000373); the residual multiplier; why RMSNorm does not erase the embedding multiplier; a logits scaling that greedy decoding cannot see), the fused expert tensor split on a two-expert example, why softmax over the top-k logits equals the renormalised top-k, and the loader's memory (5.35 GiB derived, 5.36 measured; a bf16 target 2.77 GiB against 5.9-6.2 for an fp32 model first)",
          "qwenmoe/infer/hf_import.py, qwenmoe/model/attention.py, qwenmoe/model/block.py, qwenmoe/model/transformer.py",
          "**Reuses 062's router and 052's importer**; every number runs live on the CPU against the real modules; the parameter counts are DERIVED from `config.json` (journal 066), nothing was downloaded."),
+    69: ("MoE inference on real routing", "the distinct experts a batch touches for 32 experts and top-8 (the hypergeometric overlap of two tokens, then 32(1-0.75^T)), the bytes a step reads (126,665,728 shared parameters + 24 layers of touched experts at 1,572,864 each: x1.00 at one token, x2.53 at eight, ceiling x3.11), why the imbalance factor can never exceed N/k = 4 and two of Granite's layers sit exactly on it (an expert every token chose), the touched count predicted from each expert's own popularity (a four-expert example worked by hand, then Granite: within 0.4 experts at every batch size where uniform is off by up to 3.4), the one-token expert-parallel slowdown by enumeration (x1.24, x1.66, x2.31 on 2, 4, 8 devices; ESTIMATED), the per-step expert-weight copy (1.125 GiB at one token, 4.5 GiB for a prefill; 26-31% of a measured decode step) and the gather path's extra copy against the bytes that explain it",
+         "qwenmoe/infer/moe_stats.py, scripts/bench_moe.py",
+         "**Reuses 062's formulas for 32 experts and top-8, 067's Granite config and 065's measured bandwidth**; the run values are MEASURED pins the script re-reads from the git-ignored JSON when it exists; every expert-parallel number is ESTIMATED.",
+         ),
 }
 
 
@@ -402,6 +409,7 @@ REFS: dict[str, tuple[str, str]] = {
     "CAP": ("qwenmoe/infer/capacity.py", r"^def plan"),
     "HALF": ("qwenmoe/infer/smoke.py", r"^def run_smoke"),
     "GRANITE": ("qwenmoe/infer/hf_import.py", r"^def convert_tensor"),
+    "MOEREAL": ("qwenmoe/infer/moe_stats.py", r"^class StackTimer"),
 }
 ROOT = HERE.parent.parent
 
@@ -524,6 +532,7 @@ STEPS: dict[str, str] = {
     "CAP": r"^## Part 1 — The sustainable rate of one replica",
     "HALF": r"^## Part 1 — A bf16 number keeps 8 significant bits",
     "GRANITE": r"^## Part 1 — The attention scale is a softmax temperature",
+    "MOEREAL": r"^## Part 4 — The prediction from each expert's own popularity",
 }
 
 

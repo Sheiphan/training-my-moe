@@ -3,9 +3,11 @@
 
     uv run python scripts/bench_moe.py --checkpoint runs/fineweb_300m/checkpoints/latest.pt --device mps \\
         --output runs/infer_bench/moe/ours.json
+    uv run --group realmodel python scripts/bench_moe.py --hf-dir <Granite-3.0-1B-A400M folder> --device mps \\
+        --output runs/infer_bench/real_moe/bench_moe_granite.json                     # task 28, journal 069
 
-Our 300M checkpoint is the only MoE model here (Qwen3-1.7B is dense: its role is the *comparator*, a model that reads all its
-weights every step). Sections (`--only` picks some):
+Our 300M checkpoint was the only MoE model here until task 28 (journal 069), which adds `--hf-dir` for the real one (Granite-3.0-1B-A400M).
+A dense model's role is the *comparator*: it reads all its weights every step. Sections (`--only` picks some):
 
   routing  Real text through the engine at each `--batch-sizes` (B requests decoding together, B tokens per MoE forward), with a
            `RoutingRecorder`: per layer, how many distinct experts a decode step touches, against the uniform-routing prediction
@@ -20,6 +22,10 @@ weights every step). Sections (`--only` picks some):
   micro    One MoE layer, `dispatch_batched` against `dispatch_gather`, per token count, on real hidden states: where the gather path
            stops paying.
   gather   The engine with `moe_gather_threshold` off and on: whether the greedy tokens are the same, and decode tokens per second.
+  stack    (task 28) How much of a real decode step the per-step expert-weight copy (`_stack_expert_weights`, a `torch.stack` of the touched
+           experts, three per layer) takes: the engine run twice per batch size, once timed unsynchronised, once with `StackTimer`
+           (every call synchronised, which slows the run, so the share is taken against the *same* run's step time), plus the bytes copied
+           against the bytes the step reads and this machine's measured copy bandwidth.
 
 Limits: one laptop (a few per cent of noise at best, ±20% between runs), a checkpoint at step 1,231 (5.0M tokens: its router is
 barely trained, so its routing is not what a converged model's would be), and a single seed per batch of prompts.
@@ -54,10 +60,10 @@ BW, PEAK = 213_410_960_844.0297, 6_806_674_391_834.224       # MEASURED on this 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--checkpoint", type=Path, required=True)
+    p.add_argument("--checkpoint", type=Path, default=None, help="our own checkpoint (give exactly one of this and --hf-dir)")
     p.add_argument("--device", default="auto")
     add_dtype_flag(p)
-    p.add_argument("--only", nargs="*", choices=["routing", "load", "bytes", "ep", "micro", "gather"], default=None)
+    p.add_argument("--only", nargs="*", choices=["routing", "load", "bytes", "ep", "micro", "gather", "stack"], default=None)
     p.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
     p.add_argument("--prompt-len", type=int, default=32)
     p.add_argument("--new-tokens", type=int, default=48)
@@ -279,22 +285,79 @@ def gather_section(model, windows, args, device, max_seq_len) -> dict:
     return out
 
 
+def decode_step_times(eng, reqs, device, timer=None):
+    """Run the engine to idle; for each step that is decode-only return (seconds, new tokens, stack seconds in that step)."""
+    out = []
+    sync(device)
+    while eng.has_unfinished:
+        before = sum(len(r.output_ids) for r in reqs)
+        s_before = timer.seconds if timer else 0.0
+        s0 = time.perf_counter()
+        eng.step()
+        sync(device)
+        dt = time.perf_counter() - s0
+        if eng.stats and eng.stats[-1]["prefill_tokens"] == 0 and eng.stats[-1]["decode_tokens"] > 0:
+            out.append((dt, sum(len(r.output_ids) for r in reqs) - before, (timer.seconds - s_before) if timer else 0.0))
+    return out
+
+
+@torch.no_grad()
+def stack_section(model, windows, routing, args, device, max_seq_len) -> dict:
+    """Where the per-step expert-weight copy stands in a real decode step (task 28; MEASURED, with this machine's noise)."""
+    cfg = model.config
+    dtype_bytes = next(model.parameters()).element_size()
+    out = {"dtype_bytes": dtype_bytes, "calls_per_forward_expected": 3 * cfg.n_layers, "points": []}
+    touched = {pt["B"]: pt["touched_mean"] for pt in routing["points"]} if routing else {}
+    for B in args.batch_sizes:
+        prompts = prompts_for(windows, B, args.prompt_len, args.seed + B)
+        run_engine(model, prompts, B, args, max_seq_len)                                              # warm-up
+        plain, timed, stack_s = [], [], []
+        for _ in range(args.reps):
+            eng = engine_for(model, "none", B, args, max_seq_len)
+            reqs = [eng.add_request(p, SamplingParams(max_new_tokens=args.new_tokens, temperature=0.0)) for p in prompts]
+            plain += [dt for dt, _, _ in decode_step_times(eng, reqs, device)]
+            with moe_stats.StackTimer(device) as st:
+                eng = engine_for(model, "none", B, args, max_seq_len)
+                reqs = [eng.add_request(p, SamplingParams(max_new_tokens=args.new_tokens, temperature=0.0)) for p in prompts]
+                rows = decode_step_times(eng, reqs, device, st)
+            timed += [dt for dt, _, _ in rows]
+            stack_s += [x for _, _, x in rows]
+        n_decode_steps = len(timed)
+        pt = {"B": B, "decode_steps_timed": n_decode_steps, "step_ms_unsynced_median": 1e3 * statistics.median(plain),
+              "step_ms_timed_median": 1e3 * statistics.median(timed), "stack_ms_per_step_median": 1e3 * statistics.median(stack_s),
+              "stack_share_of_step": statistics.median(s / t for s, t in zip(stack_s, timed)),
+              "touched_mean": touched.get(B)}
+        # bytes the stacks write in one decode step: 3 matrices x the touched experts x layers (derived from the touched count the same engine run measured)
+        if touched.get(B) is not None:
+            pt["bytes_stacked_per_step_derived"] = 3 * cfg.n_layers * touched[B] * (cfg.d_model * cfg.d_ff) * dtype_bytes
+            written_read = 2 * pt["bytes_stacked_per_step_derived"]
+            pt["implied_copy_gb_s"] = written_read / (pt["stack_ms_per_step_median"] * 1e-3) / 1e9
+        out["points"].append(pt)
+        print(f"stack B={B:3d}: decode step {pt['step_ms_unsynced_median']:7.1f} ms ({pt['step_ms_timed_median']:7.1f} with every stack synchronised); "
+              f"the copy {pt['stack_ms_per_step_median']:7.1f} ms = {100 * pt['stack_share_of_step']:4.1f}% of the step"
+              + (f"; implied copy rate {pt['implied_copy_gb_s']:.0f} GB/s (read + write)" if 'implied_copy_gb_s' in pt else ""), flush=True)
+    return out
+
+
 def main() -> None:
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if (args.checkpoint is None) == (args.hf_dir is None):
+        parser.error("give exactly one of --checkpoint and --hf-dir")
     device = select_device(args.device)
     src = Source(args)
     model = to_inference(src.fresh(), device, args.dtype)
     if not hasattr(model.blocks[0], "moe"):
         raise SystemExit("this model is dense: bench_moe needs a Mixture-of-Experts checkpoint")
     max_seq_len = model.config.max_seq_len
-    want = set(args.only or ["routing", "load", "bytes", "ep", "micro", "gather"])
+    want = set(args.only or ["routing", "load", "bytes", "ep", "micro", "gather", "stack"])
     windows, origin = eval_windows(src, args)
     result = {"model": src.label, "environment": describe_environment(device), "dtype": args.dtype, "args": {k: str(v) for k, v in vars(args).items()},
               "config": {"n_experts": model.config.n_routed_experts, "top_k": model.config.top_k, "n_layers": model.config.n_layers,
                          "n_shared": model.config.n_shared_experts, "d_model": model.config.d_model, "d_ff": model.config.d_ff},
               "eval": {"origin": origin, "windows": len(windows)}}
     routing = load = None
-    if want & {"routing", "bytes", "ep"}:
+    if want & {"routing", "bytes", "ep", "stack"}:
         routing = routing_section(model, windows, args, max_seq_len)
         result["routing"] = routing
     if want & {"load", "ep"}:
@@ -308,6 +371,8 @@ def main() -> None:
         result["micro"] = micro_section(model, windows, args, device)
     if "gather" in want:
         result["gather"] = gather_section(model, windows, args, device, max_seq_len)
+    if "stack" in want:
+        result["stack"] = stack_section(model, windows, routing, args, device, max_seq_len)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2, default=str) + "\n")

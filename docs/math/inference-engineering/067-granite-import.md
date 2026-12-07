@@ -126,7 +126,7 @@ The file is fp32 ($4$ bytes per value), 5.16 GiB with the copy. **The streaming 
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [065 Half precision at inference](065-half-precision.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [065 Half precision at inference](065-half-precision.md) · next: [069 MoE inference on real routing](069-real-moe-inference.md) →
 
 **This doc adds to the architecture:** Granite-3.0 MoE's four scalars on small numbers (an attention scale of 1/64 against 1/8 as a softmax temperature: weights (0.504999, 0.306297, 0.188704) against (0.981647, 0.017979, 0.000373); the residual multiplier; why RMSNorm does not erase the embedding multiplier; a logits scaling that greedy decoding cannot see), the fused expert tensor split on a two-expert example, why softmax over the top-k logits equals the renormalised top-k, and the loader's memory (5.35 GiB derived, 5.36 measured; a bf16 target 2.77 GiB against 5.9-6.2 for an fp32 model first). (Code: `qwenmoe/infer/hf_import.py, qwenmoe/model/attention.py, qwenmoe/model/block.py, qwenmoe/model/transformer.py`.)
 

@@ -25,7 +25,6 @@ UPCOMING = [
     (22, "[GPU] Expert parallelism and disaggregation", "Putting experts on different GPUs; separating prefill from decode."),
     (24, "Capstone report", "The whole study, written up."),
     (25, "Choose the MoE and check the machine", "Decided 2026-12-06 (journal 066, no code): Granite-3.0-1B-A400M, on the laptop (its real weights fit in float32; four scalar model knobs and a fused-expert split). The first pick, Qwen3-30B-A3B, needed an 80 GB card and was withdrawn. Read from each config.json: the plan's table was wrong about Granite's file size (fp32, 5.16 GiB), and the loader must stream. Quantizing Granite is the planned demonstration."),
-    (28, "MoE inference behaviour on real routing", "Experts touched, imbalance and the gather crossover, again, with a trained router."),
     (29, "[GPU] MoE on the GPU and against the open engines", "The same MoE weights in our engine, vLLM and SGLang; dense against MoE on equal hardware."),
     (30, "MoE phase closing entry", "Dense against MoE serving, and what was not measured."),
 ]
@@ -836,6 +835,44 @@ L.append(dict(
         ("Why compare in float32 on the CPU?", "It is the most deterministic setting, so a difference means the import is wrong, not that half precision is noisy."),
         ("Does passing parity mean Granite is good?", "No. It means our implementation computes what the reference computes from the same file."),
         ("What is next?", "Task 28 measures what a trained router does at inference: experts touched per step, imbalance and the gather crossover.")],
+))
+
+# ---------------------------------------------------------------------------------------------------------- 28 (069)
+L.append(dict(
+    n=28, slug="moe-inference-on-real-routing", task="28", entry="069", journal="069-moe-inference-on-real-routing.md",
+    math="069-real-moe-inference.md", verify="verify_069_real_moe_inference.py",
+    title="MoE inference on a real router", date="2026-12-07", phase=5, tests=1752,
+    question="Lesson 17 measured what a mixture of experts costs at inference on our own under-trained 300M model. Does it hold for a real, fully trained router, and where does a decode step's time actually go?",
+    headline="The bytes follow the same curve (×1.00 the active bytes at one token, ×2.53 at eight, ×3.03 at 32), but a trained router touches fewer experts than chance, two layers have an expert every token chooses, and the per-step copy of expert weights is 26-31% of a measured decode step.",
+    **{"try": "read the touched-experts table: uniform prediction, popularity prediction and measurement side by side"},
+    code=[("qwenmoe/infer/moe_stats.py", "StackTimer: times the per-step expert-weight copy; RoutingRecorder and the touched-experts formulas"), ("qwenmoe/model/moe.py", "_stack_expert_weights: the copy that is timed"), ("scripts/bench_moe.py", "--hf-dir and the new stack section")],
+    body="\n".join([
+        sec("The idea: the same questions, a trained router",
+            p("Lesson 17 asked what \"cheap at inference\" means for the bytes a step reads, the evenness of expert use and expert parallelism, on a model whose router had seen 0.2% of its training. Granite-3.0-1B-A400M (32 experts, top-8, no shared expert, 24 layers, real weights) repeats it. "
+              "Everything is float32 on one laptop: counts on the CPU, timings on the GPU (two runs ran out of GPU memory and are kept)."),
+            terms([("always-on expert", "an expert chosen by every token, found by measurement: its load equals the number of tokens"),
+                   ("popularity", "the fraction of tokens that have an expert in their top-8; summed over experts it is 8"),
+                   ("stack copy", "<code>_stack_expert_weights</code>: a <code>torch.stack</code> that copies the touched experts' weights into one tensor, three per layer, on every forward")])),
+        sec("What was measured: experts touched and bytes",
+            table(["batch", "touched, uniform", "touched, from popularity", "touched, measured", "× the active bytes"],
+                  [["1", "8.00", "8.00", "8.00", "1.00"], ["2", "14.00", "13.27", "13.16", "1.45"], ["4", "21.88", "19.73", "20.09", "2.06"], ["8", "28.80", "25.59", "25.42", "2.53"], ["16", "31.68", "29.32", "29.16", "2.86"], ["32", "32.00", "31.06", "31.05", "3.03"]]),
+            p(tag("measured") + " Real routing touches fewer experts than a uniform router, and each expert's own popularity predicts the count to within 0.4. The imbalance factor can never exceed N/k = 4: the long-run mean is <b>2.55</b> (a uniform router gives 1.04), and in two layers one expert was chosen by all 8,192 tokens, which puts them exactly on the bound."),
+            measured_note("journal 069; Granite-3.0-1B-A400M, FineWeb-Edu text, 3,384 layer-forwards per row. A different model, router, tokenizer and text from lesson 17's: compare shapes, not digits.")),
+        sec("Where the time goes: a copy",
+            table(["batch", "decode step (synchronised run)", "the copy", "share"],
+                  [["1", "81.6 ms", "21.1 ms", "25.9%"], ["4", "135.6 ms", "38.8 ms", "28.6%"], ["8", "158.0 ms", "48.5 ms", "30.7%"], ["32", "194.9 ms", "58.7 ms", "30.1%"]]),
+            p(tag("measured") + " The copy moves 1.125 GiB per step at one token (derived) at 54-75% of this laptop's copy bandwidth, so it cannot be made much faster, only removed; removing it would give at most ×1.35 at batch 1, a bound and not a measurement. The rest of the step (62 ms against an 8 ms byte floor) is <b>not explained</b>."),
+            measured_note("MPS, float32, one laptop, ±20% between runs; shares are taken inside one synchronised run because the timer's synchronisation slows the step.")),
+        sec("The gather path again",
+            p(tag("measured") + " It wins only at one token (layer ×0.73, engine ×1.23) and is slower from two (×0.58 at batch 2, ×0.22 at 16); greedy tokens are identical throughout. The bytes of its extra copy explain the direction and a third to a half of the size; the rest is unexplained.")),
+        sec("What went wrong",
+            wrong(["<b>Two runs ran out of GPU memory</b> (batch 64; the long-run load section) and are kept; the count sections moved to the CPU.",
+                   "<b>I wrote a hand-computed bound wrongly</b> (×1.3514 from a rounded share; the data give ×1.3486); the verify script asserts the derived value.",
+                   "<b>Lesson 17 guessed a converged router would be flatter.</b> Granite's is more skewed (2.55 against 1.34), with caveats about different expert counts and text; I do not know why."])),
+    ]),
+    qa=[("Why does the popularity prediction work so well here?", "Not isolated. The decode batch mixes different prompts, so tokens are closer to independent than a single sequence's are."),
+        ("Is the copy a problem?", "It is a third of this laptop's step. Whether it is on a GPU in bf16 is not predicted: task 29 measures that."),
+        ("What is next?", "Task 29 needs a rented GPU. The ideas list after task 30 includes quantizing Granite and removing the copy.")],
 ))
 
 LESSONS = L

@@ -17,12 +17,14 @@ tokens included: 1.0 is perfectly even, `N` is "one expert got everything".
 from __future__ import annotations
 
 import math
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 
 import torch
 import torch.nn as nn
 
+import qwenmoe.model.moe as moe_module
 from qwenmoe.config import ModelConfig
 from qwenmoe.infer import budget
 
@@ -65,6 +67,52 @@ class RoutingRecorder:
     def _record(self, layer: int, moe: nn.Module) -> None:
         counts = moe.last_expert_counts.detach().cpu().tolist()
         self.records.append(RouteRecord(layer, sum(counts) // moe.top_k, counts))
+
+
+class StackTimer:
+    """Context manager (inference spec task 28, journal 069): times every call of `moe.py`'s `_stack_expert_weights`, the `torch.stack`
+    that copies the weights of the experts a step touches into one tensor, once per weight matrix per layer, on *every* forward.
+
+        with StackTimer(device) as st:
+            ...run the engine...
+        st.seconds, st.calls, st.bytes_copied
+
+    It replaces the module-level function by a wrapper that synchronises the device before and after the call (otherwise an
+    asynchronous device would be timed at launch, not at completion) and puts the original back on exit. The result of the call is the
+    original's, unchanged. The synchronisation itself slows the run, so compare a timed run's `seconds` with the *same* run's total
+    time, never with an unsynchronised run's."""
+
+    def __init__(self, device):
+        self.device = torch.device(device)
+        self.seconds = 0.0
+        self.calls = 0
+        self.bytes_copied = 0
+        self._original = None
+
+    def _sync(self) -> None:
+        if self.device.type == "mps":
+            torch.mps.synchronize()
+        elif self.device.type == "cuda":
+            torch.cuda.synchronize()
+
+    def __enter__(self) -> "StackTimer":
+        original = self._original = moe_module._stack_expert_weights
+
+        def timed(routed_experts, expert_ids, name):
+            self._sync()
+            t = time.perf_counter()
+            out = original(routed_experts, expert_ids, name)
+            self._sync()
+            self.seconds += time.perf_counter() - t
+            self.calls += 1
+            self.bytes_copied += out.numel() * out.element_size()
+            return out
+
+        moe_module._stack_expert_weights = timed
+        return self
+
+    def __exit__(self, *exc) -> None:
+        moe_module._stack_expert_weights = self._original
 
 
 # ---- arithmetic on counts -----------------------------------------------------------------------------------------

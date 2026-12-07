@@ -371,3 +371,50 @@ def test_the_model_refuses_nonsense():
         ep_model.estimate_layer([1] * 8, n_devices=2, **dict(KW, link_bandwidth=0))
     with pytest.raises(ValueError, match="divide"):
         ep_model.estimate_layer([1] * 8, n_devices=3, **KW)
+
+
+# ---- StackTimer (task 28, journal 069) -----------------------------------------------------------------------------
+
+def test_stack_timer_counts_three_stacks_per_layer_and_the_bytes_they_copy():
+    """Every MoE layer of every forward stacks three weight matrices (gate, up, down) of the experts it touched: calls are
+    `3 * layers`, and the bytes are `sum over layers of touched * 3 * d_model * d_ff * 4` (fp32), worked from the routing counts."""
+    model = model_for("gqa_rope")
+    cfg = model.config
+    ids = torch.tensor([[3, 5, 7, 11, 13, 2]])
+    with moe_stats.StackTimer("cpu") as st, moe_stats.RoutingRecorder(model) as rec, torch.no_grad():
+        model(ids)
+    assert st.calls == 3 * cfg.n_layers
+    touched = sum(moe_stats.distinct_touched(r.counts) for r in rec.records)
+    assert st.bytes_copied == touched * 3 * cfg.d_model * cfg.d_ff * 4
+    assert st.seconds > 0
+
+
+def test_stack_timer_does_not_change_the_output_and_puts_the_function_back():
+    model = model_for("gqa_rope")
+    ids = torch.tensor([[3, 5, 7, 11, 13, 2]])
+    original = moe_module._stack_expert_weights
+    with torch.no_grad():
+        want = model(ids)[0]
+        with moe_stats.StackTimer("cpu"):
+            assert moe_module._stack_expert_weights is not original
+            got = model(ids)[0]
+    assert moe_module._stack_expert_weights is original
+    assert torch.equal(got, want)
+
+
+def test_stack_timer_restores_the_function_when_the_body_raises():
+    original = moe_module._stack_expert_weights
+    with pytest.raises(RuntimeError, match="boom"):
+        with moe_stats.StackTimer("cpu"):
+            raise RuntimeError("boom")
+    assert moe_module._stack_expert_weights is original
+
+
+def test_stack_timer_counts_only_the_experts_a_decode_step_touches():
+    """One token touches `top_k` experts per layer, so a one-token forward copies `top_k / n_routed_experts` of what a forward that
+    touches every expert copies."""
+    model = model_for("gqa_rope")
+    cfg = model.config
+    with moe_stats.StackTimer("cpu") as one, torch.no_grad():
+        model(torch.tensor([[3]]))
+    assert one.bytes_copied == cfg.n_layers * cfg.top_k * 3 * cfg.d_model * cfg.d_ff * 4
