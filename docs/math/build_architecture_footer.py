@@ -97,6 +97,7 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "CAP": ("Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog", 64, "infer", None),
     "HALF": ("Half precision on a device: float32 positions and sampling, engine error against float32", 65, "infer", None),
     "GRANITE": ("Real MoE import: Granite's four scalars, fused experts split, streaming loader", 67, "infer", None),
+    "DENSEMOE": ("Dense against MoE on one laptop: the byte floor of a step, how far each model sits above it", 70, "infer", None),
     "MOEREAL": ("MoE inference on real routing: experts touched from popularity, the N/k imbalance bound, the per-step expert-weight copy", 69, "infer", None),
 }
 
@@ -173,6 +174,8 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("EXPERTS", "GRANITE", "fused tensors split into per-expert w_gate / w_up / w_down", DOT, None),
     ("MOEINF", "MOEREAL", "the same measurements on a trained router", DOT, None), ("GRANITE", "MOEREAL", "the real MoE that is measured", DOT, None),
     ("EXPERTS", "MOEREAL", "the stacked expert weights copied every step", DOT, None),
+    ("MOEREAL", "DENSEMOE", "the real-router measurements it builds on", DOT, None), ("REAL", "DENSEMOE", "the dense model it is compared with", DOT, None),
+    ("BUDGET", "DENSEMOE", "bytes a step must read", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -337,6 +340,10 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
          "qwenmoe/infer/moe_stats.py, scripts/bench_moe.py",
          "**Reuses 062's formulas for 32 experts and top-8, 067's Granite config and 065's measured bandwidth**; the run values are MEASURED pins the script re-reads from the git-ignored JSON when it exists; every expert-parallel number is ESTIMATED.",
          ),
+    70: ("Dense against MoE on one laptop", "the bytes a decode step must read: Qwen3-1.7B's 1,720,574,976 parameters (built from its shape: 4 x 1,720,574,976 = 6,882,299,904 B every step) against Granite's shared part plus the experts touched (1,715 MB at one token, 4,910 MB at sixteen: 4.0 to 1.4 times fewer), the floor each implies at this laptop's measured 213.4 GB/s (32.25 ms against 8.03 ms at one token), and where each measured step sits above its own floor (Qwen3 x1.48, Granite x10.0 at one token; Granite's step 1.68 to 2.40 times Qwen3's); the expert copy of 069 accounts for 29% of Granite's gap, the rest is unexplained",
+         "qwenmoe/infer/budget.py, scripts/bench_batch.py",
+         "**Reuses 069's touched-expert means and 062's byte arithmetic, 052's parameter count and 065's measured bandwidth**; the step times are MEASURED pins the script re-reads from the git-ignored JSON when it exists.",
+         ),
 }
 
 
@@ -410,6 +417,7 @@ REFS: dict[str, tuple[str, str]] = {
     "HALF": ("qwenmoe/infer/smoke.py", r"^def run_smoke"),
     "GRANITE": ("qwenmoe/infer/hf_import.py", r"^def convert_tensor"),
     "MOEREAL": ("qwenmoe/infer/moe_stats.py", r"^class StackTimer"),
+    "DENSEMOE": ("qwenmoe/infer/budget.py", r"^def weight_params"),
 }
 ROOT = HERE.parent.parent
 
@@ -533,6 +541,7 @@ STEPS: dict[str, str] = {
     "HALF": r"^## Part 1 — A bf16 number keeps 8 significant bits",
     "GRANITE": r"^## Part 1 — The attention scale is a softmax temperature",
     "MOEREAL": r"^## Part 4 — The prediction from each expert's own popularity",
+    "DENSEMOE": r"^## Part 2 — The floor in milliseconds",
 }
 
 

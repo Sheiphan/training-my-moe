@@ -75,6 +75,7 @@ flowchart TB
     SERVE["Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain"]
     HALF["Half precision on a device: float32 positions and sampling, engine error against float32"]
     GRANITE["Real MoE import: Granite's four scalars, fused experts split, streaming loader"]
+    DENSEMOE["Dense against MoE on one laptop: the byte floor of a step, how far each model sits above it"]
     MOEREAL["MoE inference on real routing: experts touched from popularity, the N/k imbalance bound, the per-step expert-weight copy"]
   end
   subgraph G_tool["Analysis and tooling"]
@@ -193,6 +194,9 @@ flowchart TB
   MOEINF -.->|the same measurements on a trained router| MOEREAL
   GRANITE -.->|the real MoE that is measured| MOEREAL
   EXPERTS -.->|the stacked expert weights copied every step| MOEREAL
+  MOEREAL -.->|the real-router measurements it builds on| DENSEMOE
+  REAL -.->|the dense model it is compared with| DENSEMOE
+  BUDGET -.->|bytes a step must read| DENSEMOE
   classDef foundation fill:#bfdbfe,stroke:#1d4ed8,color:#1f2937
   classDef modern fill:#bbf7d0,stroke:#15803d,color:#1f2937
   classDef evaluation fill:#e9d5ff,stroke:#7e22ce,color:#1f2937
@@ -204,7 +208,7 @@ flowchart TB
   class MTP,MLA,SDPA,QKN,DOCM,KVC,SIG,SEQBAL,BATCH,CLIP,LR,MUON,INIT,AUTOCAST,ZLOSS,SAMP modern
   class GACC,ABL,BUDG,PRES,BAL,SPREAD evaluation
   class SAMPLER,ROOF hardware
-  class CAP,STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE,HALF,GRANITE,MOEREAL inference
+  class CAP,STREAM,BUDGET,BENCH,PROF,PADMASK,MOEPAD,REAL,BATCHGEN,PAGED,ENGINE,CHUNK,PREFIX,SPEC,QUANT,MOEINF,SERVE,HALF,GRANITE,DENSEMOE,MOEREAL inference
 ```
 
 **Interactive version:** [`site/architecture-map/`](../../site/architecture-map/index.html) (click any box to get its math doc, journal entry and code line; needs a browser and internet for the Mermaid library).
@@ -277,6 +281,7 @@ flowchart TB
 | Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain | [063 · Part 1 — A histogram stores counts per bucket; a ...](inference-engineering/063-serving-surface.md#part-1--a-histogram-stores-counts-per-bucket-a-quantile-is-read-back-by-interpolation-hand-then-computed) | [journal 063](../../journey_of_a_model/inference-engineering/063-the-serving-surface.md) | [`qwenmoe/infer/server.py:138`](../../qwenmoe/infer/server.py#L138) |
 | Half precision on a device: float32 positions and sampling, engine error against float32 | [065 · Part 1 — A bf16 number keeps 8 significant bits (...](inference-engineering/065-half-precision.md#part-1--a-bf16-number-keeps-8-significant-bits-hand) | [journal 065](../../journey_of_a_model/inference-engineering/065-preparing-for-the-gpu.md) | [`qwenmoe/infer/smoke.py:281`](../../qwenmoe/infer/smoke.py#L281) |
 | Real MoE import: Granite's four scalars, fused experts split, streaming loader | [067 · Part 1 — The attention scale is a softmax tempera...](inference-engineering/067-granite-import.md#part-1--the-attention-scale-is-a-softmax-temperature-hand-then-computed) | [journal 067](../../journey_of_a_model/inference-engineering/067-importing-granite-moe.md) | [`qwenmoe/infer/hf_import.py:200`](../../qwenmoe/infer/hf_import.py#L200) |
+| Dense against MoE on one laptop: the byte floor of a step, how far each model sits above it | [070 · Part 2 — The floor in milliseconds, and where eac...](inference-engineering/070-dense-vs-moe-serving.md#part-2--the-floor-in-milliseconds-and-where-each-model-stands-derived-from-a-measured-bandwidth) | [journal 070](../../journey_of_a_model/inference-engineering/070-dense-vs-moe-serving.md) | [`qwenmoe/infer/budget.py:119`](../../qwenmoe/infer/budget.py#L119) |
 | MoE inference on real routing: experts touched from popularity, the N/k imbalance bound, the per-step expert-weight copy | [069 · Part 4 — The prediction from each expert's own po...](inference-engineering/069-real-moe-inference.md#part-4--the-prediction-from-each-experts-own-popularity-hand-then-computed) | [journal 069](../../journey_of_a_model/inference-engineering/069-moe-inference-on-real-routing.md) | [`qwenmoe/infer/moe_stats.py:72`](../../qwenmoe/infer/moe_stats.py#L72) |
 
 ## Timeline

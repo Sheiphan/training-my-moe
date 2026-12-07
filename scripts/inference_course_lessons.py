@@ -26,7 +26,6 @@ UPCOMING = [
     (24, "Capstone report", "The whole study, written up."),
     (25, "Choose the MoE and check the machine", "Decided 2026-12-06 (journal 066, no code): Granite-3.0-1B-A400M, on the laptop (its real weights fit in float32; four scalar model knobs and a fused-expert split). The first pick, Qwen3-30B-A3B, needed an 80 GB card and was withdrawn. Read from each config.json: the plan's table was wrong about Granite's file size (fp32, 5.16 GiB), and the loader must stream. Quantizing Granite is the planned demonstration."),
     (29, "[GPU] MoE on the GPU and against the open engines", "The same MoE weights in our engine, vLLM and SGLang; dense against MoE on equal hardware."),
-    (30, "MoE phase closing entry", "Dense against MoE serving, and what was not measured."),
 ]
 
 L = []
@@ -873,6 +872,37 @@ L.append(dict(
     qa=[("Why does the popularity prediction work so well here?", "Not isolated. The decode batch mixes different prompts, so tokens are closer to independent than a single sequence's are."),
         ("Is the copy a problem?", "It is a third of this laptop's step. Whether it is on a GPU in bf16 is not predicted: task 29 measures that."),
         ("What is next?", "Task 29 needs a rented GPU. The ideas list after task 30 includes quantizing Granite and removing the copy.")],
+))
+
+# ---------------------------------------------------------------------------------------------------------- 30 (070)
+L.append(dict(
+    n=30, slug="dense-vs-moe-serving", task="30", entry="070", journal="070-dense-vs-moe-serving.md",
+    math="070-dense-vs-moe-serving.md", verify="verify_070_dense_vs_moe.py",
+    title="Dense against a mixture of experts", date="2026-12-07", phase=5, tests=1752,
+    question="A mixture of experts reads fewer bytes per decode step than a dense model of the same era. On one laptop, with the same harness, is it faster?",
+    headline="No. Granite reads 1.4 to 4 times fewer bytes than Qwen3-1.7B per step and takes 1.7 to 2.4 times longer: the dense model runs at ×1.5 of its byte floor, the MoE at ×10.",
+    **{"try": "read the table: bytes, byte floor, measured step and the ratio to the floor, per batch size"},
+    code=[("scripts/bench_batch.py", "the harness both models ran through"), ("qwenmoe/infer/budget.py", "weight_params: the bytes a step must read"), ("qwenmoe/infer/moe_stats.py", "StackTimer: the copy that is 29% of the MoE's gap")],
+    body="\n".join([
+        sec("The idea: a roofline says what is possible",
+            p("A decode step cannot take less than the bytes it must read divided by the memory bandwidth. A dense model reads every weight. A mixture of experts reads the shared part plus the experts some token chose, so at small batch it reads far less. That is a <b>floor</b>, a lower bound, and the interesting number is how far each implementation sits above its own."),
+            terms([("byte floor", "bytes a step must read ÷ the laptop's measured copy bandwidth (213.4 GB/s): 32.25 ms for Qwen3-1.7B at every batch size, 8.0 ms for Granite at one token"),
+                   ("× floor", "the measured step divided by its floor: how far an implementation is from the roofline")])),
+        sec("What was measured: same laptop, same harness, same dtype",
+            table(["batch", "bytes: Qwen3 / Granite", "Qwen3 step (× floor)", "Granite step (× floor)", "Granite ÷ Qwen3"],
+                  [["1", "6,882 / 1,715 MB", "47.9 ms (1.48)", "80.3 ms (10.0)", "1.68"], ["4", "6,882 / 3,540 MB", "64.8 ms (2.01)", "143.0 ms (8.6)", "2.20"], ["8", "6,882 / 4,345 MB", "91.5 ms (2.84)", "181.6 ms (8.9)", "1.99"], ["16", "6,882 / 4,910 MB", "89.5 ms (2.78)", "215.1 ms (9.3)", "2.40"]]),
+            p(tag("measured") + " The MoE is slower at every batch size and its throughput is about half. Journal 069's per-step expert copy is 29% of its gap to the byte floor; the other 71% is <b>not explained</b>. Prefill, which is compute-bound, closes the gap (×1.87 at one request, ×1.08 at sixteen)."),
+            measured_note("journal 070; MPS, float32, <code>bench_batch.py</code> static batching, median of 3, 64-token prompts, 32 new tokens, a laptop that was not idle; ±20% between runs. It is a statement about this implementation on this GPU, not about mixtures of experts, and says nothing about quality.")),
+        sec("What the engine still lacks for a mixture of experts",
+            p("No fused or grouped expert kernel (the per-step copy of expert weights is 26-31% of a decode step); no expert parallelism (every expert-parallel number is estimated); quantized experts never run; no stop at the model's end-of-text token in <code>generate()</code> or the server; nothing router-aware in the scheduler. And a list of what Phase 6 did not measure: anything on a GPU other than this laptop's, vLLM or SGLang, bf16 timings of the MoE, continuous-batching throughput for this comparison, long contexts, the other 71%.")),
+        sec("What went wrong across Phase 6",
+            wrong(["<b>I recommended a model that needs an 80 GB card</b> without pricing the hardware; the choice became Granite.",
+                   "<b>I wrote a wrong memory baseline</b> into two journals before measuring it; corrected where written.",
+                   "<b>My 062 guess that a converged router is flatter</b> was not supported by Granite (more skewed, with caveats)."])),
+    ]),
+    qa=[("Does this mean MoE is a bad idea for serving?", "No. It means our implementation on this GPU in float32 did not turn fewer bytes into a faster step."),
+        ("What would explain the other 71%?", "Not known: no per-operation profile was taken. That is the next measurement."),
+        ("What is next?", "Task 29 needs a rented GPU. On the laptop: a per-operation profile of a Granite decode step, then try removing the expert copy.")],
 ))
 
 LESSONS = L

@@ -176,7 +176,7 @@ The measurement wraps each call in a synchronise-time-synchronise (`StackTimer`)
 
 ## Where this fits in the architecture (the growing view)
 
-← previous: [067 Importing a real mixture-of-experts](067-granite-import.md) · next: (none yet: journal entries 039+ have no math doc)
+← previous: [067 Importing a real mixture-of-experts](067-granite-import.md) · next: [070 Dense against MoE on one laptop](070-dense-vs-moe-serving.md) →
 
 **This doc adds to the architecture:** the distinct experts a batch touches for 32 experts and top-8 (the hypergeometric overlap of two tokens, then 32(1-0.75^T)), the bytes a step reads (126,665,728 shared parameters + 24 layers of touched experts at 1,572,864 each: x1.00 at one token, x2.53 at eight, ceiling x3.11), why the imbalance factor can never exceed N/k = 4 and two of Granite's layers sit exactly on it (an expert every token chose), the touched count predicted from each expert's own popularity (a four-expert example worked by hand, then Granite: within 0.4 experts at every batch size where uniform is off by up to 3.4), the one-token expert-parallel slowdown by enumeration (x1.24, x1.66, x2.31 on 2, 4, 8 devices; ESTIMATED), the per-step expert-weight copy (1.125 GiB at one token, 4.5 GiB for a prefill; 26-31% of a measured decode step) and the gather path's extra copy against the bytes that explain it. (Code: `qwenmoe/infer/moe_stats.py, scripts/bench_moe.py`.)
 
