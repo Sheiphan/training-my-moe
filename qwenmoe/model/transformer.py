@@ -51,6 +51,9 @@ class QwenMoEModel(nn.Module):
     def __init__(self, config: ModelConfig):
         super().__init__()
         self.config = config
+        # inference task 26: scalars a pretrained Granite MoE multiplies in; 1.0 (default) skips the operation entirely.
+        self.embedding_multiplier = config.embedding_multiplier
+        self.logits_scaling = config.logits_scaling
         self.embedding = nn.Embedding(config.vocab_size, config.d_model)
         self.blocks = nn.ModuleList(TransformerBlock(config) for _ in range(config.n_layers))
         self.final_norm = RMSNorm(config.d_model)
@@ -95,6 +98,10 @@ class QwenMoEModel(nn.Module):
         kv_caches: list | None = None,
         position_offset: int = 0,
         segment_ids: torch.Tensor | None = None,
+        positions: torch.Tensor | None = None,
+        attn_mask: torch.Tensor | None = None,
+        token_mask: torch.Tensor | None = None,
+        return_hidden: bool = False,
     ) -> tuple[torch.Tensor, dict]:
         """`kv_caches` / `position_offset` (moe-modernization Requirement 8,
         both inert defaults): `generate(use_kv_cache=True)` passes one cache
@@ -109,14 +116,47 @@ class QwenMoEModel(nn.Module):
         to every block, so a token never attends across a packed-document
         boundary. `segment_ids=None` -> `document_mask=None` everywhere ->
         byte-identical to the pre-spec forward (Requirement 10.3).
+
+        `positions` and `attn_mask` (inference spec task 6, both `None` by
+        default, in which case this is exactly the forward above): a batch of
+        prompts of different lengths, left-padded to one width, needs a
+        position per token *per row* and a mask that hides the padding.
+        `positions` is `(batch, seq_len)`; with it given, `position_offset`
+        must stay 0 (it would be a second, conflicting source of positions).
+        `attn_mask` is an additive `(batch, 1, seq_len, kv_len)` mask, see
+        `build_padding_mask`; it composes with `segment_ids`' document mask.
+        Not supported together with MTP training (`targets` and `mtp_depth >
+        0`), whose heads index positions along one shared axis.
+
+        `token_mask` (inference spec task 7, `None` by default): a `(batch,
+        seq_len)` bool tensor, `False` = padding. Padded positions are kept out
+        of the MoE routing in every layer (see `MoELayer.forward`); attention
+        still needs `attn_mask` to keep real tokens from reading them.
+
+        `return_hidden` (inference spec task 14, `False` by default): put the trunk's pre-final-norm hidden state,
+        `(batch, seq_len, d_model)`, in `extras["trunk_hidden"]`. That is what an MTP head consumes, so an MTP
+        *drafter* needs it for every position the forward computed. Off, `extras` is exactly what it was.
         """
         seq_len = input_ids.shape[1]
-        positions = torch.arange(
-            position_offset, position_offset + seq_len, device=input_ids.device
-        )
+        if positions is None:
+            positions = torch.arange(
+                position_offset, position_offset + seq_len, device=input_ids.device
+            )
+        else:
+            if position_offset != 0:
+                raise ValueError("pass either `positions` or a non-zero `position_offset`, not both")
+            if positions.shape != input_ids.shape:
+                raise ValueError(
+                    f"positions must have shape {tuple(input_ids.shape)} (batch, seq_len), "
+                    f"got {tuple(positions.shape)}"
+                )
+            if self.mtp_heads and self.training and targets is not None:
+                raise ValueError("per-row `positions` are not supported together with MTP training")
         document_mask = build_document_mask(segment_ids) if segment_ids is not None else None
 
         x = self.embedding(input_ids)
+        if self.embedding_multiplier != 1.0:        # inference task 26 (Granite); 1.0 leaves the default path untouched
+            x = x * self.embedding_multiplier
         aux_losses = []
         for i, block in enumerate(self.blocks):
             x, aux_loss = block(
@@ -124,6 +164,8 @@ class QwenMoEModel(nn.Module):
                 positions,
                 kv_cache=kv_caches[i] if kv_caches else None,
                 document_mask=document_mask,
+                attn_mask=attn_mask,
+                token_mask=token_mask,
             )
             if aux_loss is not None:
                 aux_losses.append(aux_loss)
@@ -131,8 +173,12 @@ class QwenMoEModel(nn.Module):
         trunk_hidden = x  # pre-final-norm residual stream -- MTP depth 1's input
         normed = self.final_norm(x)
         logits = self.lm_head(normed)
+        if self.logits_scaling != 1.0:
+            logits = logits / self.logits_scaling
         combined_aux_loss = torch.stack(aux_losses).mean() if aux_losses else None
         extras: dict = {"aux_loss": combined_aux_loss}
+        if return_hidden:
+            extras["trunk_hidden"] = trunk_hidden
 
         if self.mtp_heads and self.training and targets is not None:
             mtp_losses = self._mtp_losses(trunk_hidden, input_ids, targets, positions)
@@ -200,6 +246,8 @@ class QwenMoEModel(nn.Module):
         positions = torch.arange(seq_len, device=input_ids.device)
 
         embeddings = self.embedding(input_ids)
+        if self.embedding_multiplier != 1.0:        # the traced "embeddings" are what the first block consumes
+            embeddings = embeddings * self.embedding_multiplier
         x = embeddings
         layer_traces: list[LayerTrace] = []
         for block in self.blocks:
@@ -208,6 +256,8 @@ class QwenMoEModel(nn.Module):
 
         final_norm_output = self.final_norm(x)
         logits = self.lm_head(final_norm_output)
+        if self.logits_scaling != 1.0:
+            logits = logits / self.logits_scaling
         probs = F.softmax(logits[0, -1], dim=-1)
 
         bundle = TraceBundle(

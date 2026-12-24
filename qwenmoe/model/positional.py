@@ -20,7 +20,28 @@ def _rotate_half(x: torch.Tensor) -> torch.Tensor:
     return torch.cat((-x2, x1), dim=-1)
 
 
-class RotaryEmbedding(nn.Module):
+class _Float32Buffers(nn.Module):
+    """A module whose position buffers stay float32 when the model is converted to half precision.
+
+    `model.to(torch.bfloat16)` casts every floating buffer, and a constant rounded to bf16 (8 significand bits) is off by up to
+    0.4%. For RoPE that means attention uses frequencies slightly different from the ones the weights were trained with (the
+    angle error between a query and a key grows with their distance); ALiBi's slopes are altered the same way. Measured on
+    Qwen3-1.7B the effect on perplexity is small (journal 065), but it is not the model's arithmetic, and the weights are what half
+    precision is meant to shrink. The value is recomputed from its formula: casting the rounded buffer back would keep the error."""
+
+    def _fresh_buffers(self) -> dict[str, torch.Tensor]:
+        raise NotImplementedError
+
+    def _apply(self, fn, recurse=True):
+        super()._apply(fn, recurse)
+        for name, fresh in self._fresh_buffers().items():
+            current = getattr(self, name)
+            if current.dtype in (torch.bfloat16, torch.float16):
+                setattr(self, name, fresh.to(current.device))
+        return self
+
+
+class RotaryEmbedding(_Float32Buffers):
     """RoPE (Su et al. 2021 / RoFormer) via the "rotate-half" formulation
     used by Llama/Qwen-style models (Requirement 1.3)."""
 
@@ -28,23 +49,39 @@ class RotaryEmbedding(nn.Module):
         super().__init__()
         if head_dim % 2 != 0:
             raise ValueError(f"head_dim must be even for RoPE, got {head_dim}")
-        inv_freq = 1.0 / (theta ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
-        self.register_buffer("inv_freq", inv_freq, persistent=False)
+        self.head_dim, self.theta = head_dim, theta
+        self.register_buffer("inv_freq", self._fresh_buffers()["inv_freq"], persistent=False)
+
+    def _fresh_buffers(self) -> dict[str, torch.Tensor]:
+        exponent = torch.arange(0, self.head_dim, 2, dtype=torch.float32, device="cpu") / self.head_dim
+        return {"inv_freq": 1.0 / (self.theta ** exponent)}
 
     def _angles(self, positions: torch.Tensor) -> torch.Tensor:
         """(seq_len, head_dim) rotation angles -- shared by `apply_to_qk`
-        and `positional_trace` so there's one computation to keep in sync."""
+        and `positional_trace` so there's one computation to keep in sync.
+
+        `positions` may also be `(batch, seq_len)` -- one position per token
+        *per row*, which a batch of different-length prompts needs (inference
+        spec task 6) -- giving `(batch, seq_len, head_dim)`. The 1-D branch is
+        the original code, untouched."""
         positions = positions.to(device=self.inv_freq.device, dtype=torch.float32)
-        freqs = torch.outer(positions, self.inv_freq)  # (seq_len, head_dim/2)
-        return torch.cat((freqs, freqs), dim=-1)       # (seq_len, head_dim)
+        if positions.ndim == 1:
+            freqs = torch.outer(positions, self.inv_freq)  # (seq_len, head_dim/2)
+        else:
+            freqs = positions[..., None] * self.inv_freq   # (batch, seq_len, head_dim/2)
+        return torch.cat((freqs, freqs), dim=-1)
 
     def apply_to_qk(
         self, q: torch.Tensor, k: torch.Tensor, positions: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """q, k: (..., seq_len, head_dim); positions: (seq_len,) token indices."""
+        """q, k: (..., seq_len, head_dim); positions: (seq_len,) token indices,
+        or (batch, seq_len) for per-row positions (then q, k are
+        `(batch, heads, seq_len, head_dim)` and cos/sin gain a head axis)."""
         emb = self._angles(positions).to(q.device)
         cos = emb.cos().to(q.dtype)
         sin = emb.sin().to(q.dtype)
+        if positions.ndim == 2:
+            cos, sin = cos.unsqueeze(1), sin.unsqueeze(1)  # (batch, 1, seq_len, head_dim)
         q_rot = q * cos + _rotate_half(q) * sin
         k_rot = k * cos + _rotate_half(k) * sin
         return q_rot, k_rot
@@ -84,14 +121,17 @@ class NoPositional(nn.Module):
         return None
 
 
-class AlibiBias(nn.Module):
+class AlibiBias(_Float32Buffers):
     """ALiBi (Press et al. 2021): a fixed linear-slope bias added to raw
     attention scores instead of rotating q/k (Requirement 12.1)."""
 
     def __init__(self, n_heads: int):
         super().__init__()
-        slopes = torch.tensor(_alibi_slopes(n_heads), dtype=torch.float32)
-        self.register_buffer("slopes", slopes, persistent=False)
+        self.n_heads = n_heads
+        self.register_buffer("slopes", self._fresh_buffers()["slopes"], persistent=False)
+
+    def _fresh_buffers(self) -> dict[str, torch.Tensor]:
+        return {"slopes": torch.tensor(_alibi_slopes(self.n_heads), dtype=torch.float32, device="cpu")}
 
     def apply_to_qk(
         self, q: torch.Tensor, k: torch.Tensor, positions: torch.Tensor
@@ -115,9 +155,18 @@ class AlibiBias(nn.Module):
         `[h, i, j] = (k_positions[j] - q_positions[i]) · slope[h]` (more
         negative the further a key is *before* the query); with
         `q_positions == k_positions == arange(seq_len)` this reduces exactly
-        to the old square `[h, i, j] = (j - i) · slope[h]`."""
+        to the old square `[h, i, j] = (j - i) · slope[h]`.
+
+        With *2-D* positions (`q_positions` `(batch, Sq)`, `k_positions`
+        `(batch, Sk)`; inference spec task 6) the result is
+        `(batch, n_heads, Sq, Sk)`: each row's bias uses that row's own
+        positions, so a left-padded row sees the same distances as it would
+        unpadded."""
         q = q_positions.to(device=self.slopes.device, dtype=torch.float32)
         k = k_positions.to(device=self.slopes.device, dtype=torch.float32)
+        if q.ndim == 2:
+            distance = k[:, None, :] - q[:, :, None]  # (batch, Sq, Sk)
+            return distance[:, None, :, :] * self.slopes[None, :, None, None]
         distance = k[None, :] - q[:, None]  # [i, j] = k_pos_j - q_pos_i
         return distance[None, :, :] * self.slopes[:, None, None]
 

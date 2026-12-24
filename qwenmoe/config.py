@@ -50,6 +50,21 @@ class ModelConfig:
     # -- initialization (Requirement 9) --
     init_std: float = 0.02                # truncated-normal std for linears/embedding
 
+    # -- inference spec, task 8a: running a real dense model through this code --
+    # "moe" (default) is every model this project trains. "dense" replaces each block's MoE layer
+    # with one plain SwiGLU FFN of width `d_ff`, which is what a pretrained dense model such as
+    # Qwen3 has; it exists so the inference engine can be exercised on a real trained model.
+    # Inference only: the trainer's expert-load logging and `forward_with_trace` assume an MoE.
+    ffn_type: Literal["moe", "dense"] = "moe"
+
+    # -- inference spec task 26: a real pretrained MoE (IBM Granite-3.0 MoE) --
+    # Four scalars its architecture multiplies in. Each default is "off", so every model built from an
+    # older config is bit-identical. Inference-only: the trainer never sets them.
+    attention_scale: float | None = None   # multiplies q.k^T before the softmax; None = 1/sqrt(head_dim). GQA attention only
+    embedding_multiplier: float = 1.0      # the embedding lookup is multiplied by this before the first block
+    residual_multiplier: float = 1.0       # each block adds `branch_output * this` (attention and MoE branches both)
+    logits_scaling: float = 1.0            # the logits are divided by this (a temperature baked into the model)
+
     def __post_init__(self) -> None:
         if self.vocab_size < 1:
             raise ValueError(f"vocab_size must be >= 1, got {self.vocab_size}")
@@ -98,6 +113,23 @@ class ModelConfig:
             raise ValueError(f"mtp_lambda must be >= 0, got {self.mtp_lambda}")
         if self.init_std <= 0:
             raise ValueError(f"init_std must be > 0, got {self.init_std}")
+        if self.attention_scale is not None:
+            if self.attention_scale <= 0:
+                raise ValueError(f"attention_scale must be > 0 (or None), got {self.attention_scale}")
+            if self.attention_variant != "gqa":
+                raise ValueError("attention_scale is implemented for GQA attention only; MLA keeps its own scale")
+        for name in ("embedding_multiplier", "residual_multiplier", "logits_scaling"):
+            if getattr(self, name) <= 0:
+                raise ValueError(f"{name} must be > 0, got {getattr(self, name)}")
+        if self.mtp_depth > 0 and (self.embedding_multiplier != 1.0 or self.logits_scaling != 1.0):
+            raise ValueError("embedding_multiplier / logits_scaling are not mirrored in the MTP heads; use mtp_depth=0")
+        if self.ffn_type == "dense" and (
+            self.n_routed_experts != 1 or self.top_k != 1 or self.n_shared_experts != 0
+        ):
+            raise ValueError(
+                "ffn_type='dense' has no experts: set n_routed_experts=1, top_k=1 and "
+                f"n_shared_experts=0 (got {self.n_routed_experts}, {self.top_k}, {self.n_shared_experts})"
+            )
 
 
 @dataclass
@@ -221,3 +253,126 @@ class DataConfig:
             raise ValueError(f"corpus_chars must be >= 1 if set, got {self.corpus_chars}")
         if isinstance(self.cache_dir, str):
             self.cache_dir = Path(self.cache_dir)
+
+
+@dataclass
+class EngineConfig:
+    """Knobs for the inference engine in `qwenmoe/infer/` (inference-engineering
+    spec, `.kiro/specs/inference-engineering/`).
+
+    Every field is inert until the task that owns it lands (the comment on
+    each field names the task), and every default is the *off* or the most
+    conservative value, so building an `EngineConfig()` changes nothing about
+    how a model trains or how `generate()` behaves. `tests/test_infer_config.py`
+    keeps a ledger of which task wires which field.
+    """
+
+    # -- paged KV cache (task 9) --
+    block_size: int = 16                    # tokens per KV block
+    num_blocks: int = 256                   # blocks in the pool
+
+    # -- continuous-batching engine (task 10) --
+    max_num_seqs: int = 16                  # concurrently running requests
+    max_num_batched_tokens: int = 2048      # tokens in one iteration
+    preemption: Literal["recompute"] = "recompute"
+    block_headroom: int = 1                 # spare blocks required to admit a request
+    max_queue: int = 128                    # bound on the waiting queue
+
+    # -- chunked prefill (task 11) --
+    chunked_prefill: bool = False
+    prefill_chunk_tokens: int = 256
+
+    # -- prefix caching (task 12) --
+    prefix_caching: bool = False
+
+    # -- speculative decoding (task 14) --
+    speculative: Literal["off", "ngram", "mtp"] = "off"
+    num_draft_tokens: int = 4
+
+    # -- quantization (task 16) --
+    weight_quant: Literal["none", "int8", "int4"] = "none"
+    quant_group_size: int = 64
+    kv_quant: Literal["none", "int8"] = "none"
+
+    # -- MoE gather path (task 17) --
+    moe_gather_threshold: int = 0           # tokens/step below which the gather path runs; 0 == off
+
+    def __post_init__(self) -> None:
+        if self.block_size < 1 or (self.block_size & (self.block_size - 1)) != 0:
+            raise ValueError(f"block_size must be a power of two >= 1, got {self.block_size}")
+        if self.num_blocks < 1:
+            raise ValueError(f"num_blocks must be >= 1, got {self.num_blocks}")
+        if self.max_num_seqs < 1:
+            raise ValueError(f"max_num_seqs must be >= 1, got {self.max_num_seqs}")
+        if self.max_num_batched_tokens < 1:
+            raise ValueError(
+                f"max_num_batched_tokens must be >= 1, got {self.max_num_batched_tokens}"
+            )
+        if self.block_headroom < 0:
+            raise ValueError(f"block_headroom must be >= 0, got {self.block_headroom}")
+        if self.max_queue < 1:
+            raise ValueError(f"max_queue must be >= 1, got {self.max_queue}")
+        if self.prefill_chunk_tokens < 1:
+            raise ValueError(
+                f"prefill_chunk_tokens must be >= 1, got {self.prefill_chunk_tokens}"
+            )
+        if self.prefill_chunk_tokens > self.max_num_batched_tokens:
+            raise ValueError(
+                f"prefill_chunk_tokens ({self.prefill_chunk_tokens}) must not exceed "
+                f"max_num_batched_tokens ({self.max_num_batched_tokens})"
+            )
+        if self.num_draft_tokens < 1:
+            raise ValueError(f"num_draft_tokens must be >= 1, got {self.num_draft_tokens}")
+        if self.quant_group_size < 2 or self.quant_group_size % 2 != 0:
+            # even, so two int4 values always pack into whole bytes
+            raise ValueError(
+                f"quant_group_size must be an even number >= 2, got {self.quant_group_size}"
+            )
+        if self.moe_gather_threshold < 0:
+            raise ValueError(
+                f"moe_gather_threshold must be >= 0, got {self.moe_gather_threshold}"
+            )
+
+    def check_fits(self, model_config: ModelConfig) -> None:
+        """Raise if the block pool cannot hold even one full-length sequence
+        of `model_config` (a pool that small could never finish a request).
+        Separate from `__post_init__` because the pool size and the model
+        are only compared once both exist."""
+        capacity_tokens = self.num_blocks * self.block_size
+        if capacity_tokens < model_config.max_seq_len:
+            raise ValueError(
+                f"block pool holds {capacity_tokens} tokens "
+                f"({self.num_blocks} blocks x {self.block_size}) but the model's "
+                f"max_seq_len is {model_config.max_seq_len}: not even one full-length "
+                f"sequence would fit"
+            )
+
+
+@dataclass
+class ServeConfig:
+    """Knobs for the HTTP serving surface (task 18). Inert until then."""
+
+    host: str = "127.0.0.1"
+    port: int = 8000
+    request_timeout_s: float = 120.0
+    drain_grace_s: float = 30.0             # SIGTERM -> abort remaining streams after this
+    retry_after_s: int = 1                  # value of Retry-After on 429/503
+    socket_timeout_s: float = 60.0          # task 23: a connection that cannot be written to (a client that never reads) or sits idle this long is dropped, which cancels its request
+    send_buffer_bytes: int | None = None    # task 23: None = the OS default. Else SO_SNDBUF on each connection: bounds what the kernel buffers for a client that never reads, so the write blocks (and the socket timeout cancels the request) sooner
+    stall_timeout_s: float | None = None    # task 23: None = no watchdog. Else /healthz fails and /readyz goes 503 when the engine loop has not completed an iteration for this long
+
+    def __post_init__(self) -> None:
+        if not (0 <= self.port <= 65535):
+            raise ValueError(f"port must be in [0, 65535], got {self.port}")
+        if self.request_timeout_s <= 0:
+            raise ValueError(f"request_timeout_s must be > 0, got {self.request_timeout_s}")
+        if self.drain_grace_s < 0:
+            raise ValueError(f"drain_grace_s must be >= 0, got {self.drain_grace_s}")
+        if self.retry_after_s < 0:
+            raise ValueError(f"retry_after_s must be >= 0, got {self.retry_after_s}")
+        if self.socket_timeout_s <= 0:
+            raise ValueError(f"socket_timeout_s must be > 0, got {self.socket_timeout_s}")
+        if self.send_buffer_bytes is not None and self.send_buffer_bytes < 1:
+            raise ValueError(f"send_buffer_bytes must be >= 1 or None, got {self.send_buffer_bytes}")
+        if self.stall_timeout_s is not None and self.stall_timeout_s <= 0:
+            raise ValueError(f"stall_timeout_s must be > 0 or None, got {self.stall_timeout_s}")

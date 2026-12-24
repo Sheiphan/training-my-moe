@@ -406,6 +406,58 @@ def dispatch_batched(
     return out
 
 
+def dispatch_gather(
+    x_flat: torch.Tensor,
+    topk_indices: torch.Tensor,
+    topk_weights: torch.Tensor,
+    routed_experts: nn.ModuleList,
+    activation: str,
+) -> torch.Tensor:
+    """The small-batch expert path (inference-engineering task 17, Requirement 9.1): the same result as `dispatch_batched`
+    without its sort, its padded `(K, G)` grid or its validity masks.
+
+    A decode step with `T` tokens has only `P = T * top_k` (token, expert) pairs. Each pair is its own row of a batched matmul:
+    its token's activation `(1, d_model)` against its expert's weights. The weights of the *distinct* experts are stacked once
+    (as `dispatch_batched` does) and indexed per pair, so an expert chosen by two tokens is read for both; when every pair has
+    its own expert (always true for `T = 1`) there is nothing to index and the stack is used as it is. No padding, so no
+    masking, and the answer matches `dispatch_batched` within floating point (the matmuls have different shapes).
+
+    Cost: weight bytes of the distinct experts, plus a copy of `P - K` of them when pairs share experts. That copy is why
+    this path is for *small* `T` (`MoELayer.gather_threshold`): at large `T` the grid wins."""
+    n_tokens, d_model = x_flat.shape
+    top_k = topk_indices.shape[1]
+    out = x_flat.new_zeros(n_tokens, d_model)
+    pair_expert = topk_indices.reshape(-1)
+    P = pair_expert.numel()
+    if P == 0:
+        return out
+    pair_token = torch.arange(n_tokens, device=x_flat.device).repeat_interleave(top_k)
+    active, row_of_pair = torch.unique(pair_expert, return_inverse=True)            # K distinct expert ids (sorted), and each pair's row
+    expert_ids = active.tolist()
+    gated = activation in ("swiglu", "geglu")
+    w_first = _stack_expert_weights(routed_experts, expert_ids, "w_gate" if gated else "w_1")
+    w_second = _stack_expert_weights(routed_experts, expert_ids, "w_up") if gated else None
+    w_out = _stack_expert_weights(routed_experts, expert_ids, "w_down" if gated else "w_2")
+    pair_weight = topk_weights.reshape(-1)
+    if len(expert_ids) != P:                                                         # some pair shares an expert: one weight row per pair
+        w_first, w_out = w_first[row_of_pair], w_out[row_of_pair]
+        w_second = w_second[row_of_pair] if gated else None
+    else:                                                                            # all distinct: pair i uses stack row `row_of_pair[i]`, a permutation,
+        order = torch.argsort(row_of_pair)                                           # so reorder the pairs to match the stack instead of copying weights
+        pair_token, pair_weight = pair_token[order], pair_weight[order]
+    xg = x_flat[pair_token].unsqueeze(1)                                             # (P, 1, d_model)
+    pre = torch.bmm(xg, w_first.transpose(1, 2))
+    if activation == "swiglu":
+        h = F.silu(pre) * torch.bmm(xg, w_second.transpose(1, 2))
+    elif activation == "geglu":
+        h = F.gelu(pre) * torch.bmm(xg, w_second.transpose(1, 2))
+    else:
+        h = F.gelu(pre)
+    y = torch.bmm(h, w_out.transpose(1, 2)) * pair_weight.view(P, 1, 1)             # (P, 1, d_model)
+    out.index_add_(0, pair_token, y.reshape(P, d_model).to(out.dtype))
+    return out
+
+
 class MoELayer(nn.Module):
     """Top-k routed experts + always-on shared experts (Requirement
     2.1-2.3): routed-expert outputs are combined with renormalized gate
@@ -435,6 +487,11 @@ class MoELayer(nn.Module):
         # Requirement 4.4: only consulted with the loss-free balancer; 0 == off.
         self.seq_balance_loss_weight = config.seq_balance_loss_weight
 
+        # inference-engineering task 17: below this many tokens in one forward the layer uses `dispatch_gather` instead of
+        # `dispatch_batched`. 0 (the default) never does, so every existing path is unchanged. Not a config field: it is a property of a
+        # serving run, set by `PagedRunner` for the duration of a forward.
+        self.gather_threshold = 0
+
         self.router = Router(config.d_model, config.n_routed_experts)
         self.routed_experts = nn.ModuleList(
             build_expert(config) for _ in range(config.n_routed_experts)
@@ -444,10 +501,62 @@ class MoELayer(nn.Module):
         )
         self.balancer = build_balancer(config)
 
-    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def forward(
+        self, x: torch.Tensor, token_mask: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """`token_mask` (inference spec task 7; `None` = every token is real,
+        which is exactly the original code): a `(batch, seq_len)` **bool**
+        tensor, `False` marking padding. Padding is a token like any other to a
+        router, so without this it is routed, counted in the load statistics,
+        folded into the balancer's update and the aux loss, and makes experts
+        that no real token chose get read. With the mask, padded positions are
+        dropped *before* the router, so none of that happens, and they receive
+        zeros back (the residual connection then passes their hidden state
+        through unchanged). Real tokens' outputs are the same either way: this
+        repo's routing is per token and has no expert capacity limit, so a pad
+        cannot evict a real token. What the mask fixes is the statistics, the
+        balancer, the aux loss and the expert weights that get read."""
         batch, seq_len, d_model = x.shape
         x_flat = x.reshape(-1, d_model)
+        if token_mask is not None:
+            return self._forward_masked(x, x_flat, token_mask)
+        output, aux_loss = self._route_and_combine(x_flat, seq_len)
+        return output.view(batch, seq_len, d_model), aux_loss
 
+    def _forward_masked(
+        self, x: torch.Tensor, x_flat: torch.Tensor, token_mask: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        batch, seq_len, d_model = x.shape
+        if token_mask.dtype != torch.bool or token_mask.shape != (batch, seq_len):
+            raise ValueError(
+                f"token_mask must be a bool tensor of shape {(batch, seq_len)}, "
+                f"got {token_mask.dtype} {tuple(token_mask.shape)}"
+            )
+        if self.seq_balance_loss_weight > 0 and hasattr(self.balancer, "sequence_balance_loss"):
+            raise NotImplementedError(
+                "the per-sequence balance loss needs every row to be a full sequence; "
+                "it cannot be combined with a token_mask"
+            )
+        real = token_mask.reshape(-1).nonzero(as_tuple=True)[0]
+        output = torch.zeros_like(x_flat)
+        if real.numel() == 0:
+            # Nothing was routed: report zero load rather than the previous call's counts.
+            self.last_expert_counts = torch.zeros(
+                self.n_routed_experts, dtype=torch.long, device=x.device
+            )
+            return output.view(batch, seq_len, d_model), None
+        routed, aux_loss = self._route_and_combine(x_flat[real], seq_len)
+        output = output.index_copy(0, real, routed.to(output.dtype))
+        return output.view(batch, seq_len, d_model), aux_loss
+
+    def _route_and_combine(
+        self, x_flat: torch.Tensor, seq_len: int
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """The MoE computation on a flat `(n_tokens, d_model)` batch: route,
+        record load, update the balancer, run routed and shared experts, return
+        the flat output and the aux loss. Moved out of `forward` unchanged so
+        the masked path can run it on the real tokens only."""
+        d_model = x_flat.shape[-1]
         router_logits = self.router(x_flat)
         topk_indices, topk_weights, routing_probs = score_and_select(
             router_logits, self.balancer, self.top_k, self.router_scoring
@@ -469,7 +578,8 @@ class MoELayer(nn.Module):
         # (Requirement 5.3) and the autocast dtype upcast on its final
         # scatter, so this is a drop-in replacement for the old loop and
         # matches it within 1e-5 (Requirement 5.2).
-        routed_output = dispatch_batched(
+        dispatch = dispatch_gather if (self.gather_threshold and x_flat.shape[0] < self.gather_threshold) else dispatch_batched
+        routed_output = dispatch(
             x_flat, topk_indices, topk_weights, self.routed_experts, self.activation
         )
 
@@ -477,7 +587,7 @@ class MoELayer(nn.Module):
         for expert in self.shared_experts:
             shared_output = shared_output + expert(x_flat)
 
-        output = (routed_output + shared_output).view(batch, seq_len, d_model)
+        output = routed_output + shared_output
         aux_loss = self.balancer.aux_loss(routing_probs, topk_indices)
         aux_loss = self._add_router_z_loss(aux_loss, router_logits)
         aux_loss = self._add_seq_balance_loss(aux_loss, routing_probs, topk_indices, seq_len)

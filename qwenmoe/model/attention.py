@@ -82,6 +82,34 @@ def build_positional_scheme(config: ModelConfig, head_dim: int) -> nn.Module:
     raise ValueError(f"Unknown positional_scheme: {config.positional_scheme!r}")
 
 
+
+def build_padding_mask(valid: torch.Tensor, q_len: int) -> torch.Tensor:
+    """`(batch, kv_len)` bool `valid` (True = a real token, False = padding)
+    -> a `(batch, 1, q_len, kv_len)` additive mask (inference spec task 6).
+
+    The queries are the *last* `q_len` columns of the key axis, as in a prefill
+    (`q_len == kv_len`) or a cached decode step (`q_len == 1`). Entry `[b, 0, i,
+    j]` is `0` if column `j` is a real token, or if `j` is the query's own
+    column, and `-inf` otherwise. Combined with the causal mask (which the
+    attention modules always apply) a real query attends to exactly the real
+    tokens before it, so padding never leaks into a real row's output.
+
+    A padded *query* is allowed to see itself, so that no query row is entirely
+    `-inf`. Checked on torch 2.13.0: the fused `F.scaled_dot_product_attention`
+    returns zeros (finite) for an entirely-masked row on both CPU and MPS, so
+    this is not needed *there*; an explicit `softmax` over such a row gives NaN,
+    and the fused kernels' behaviour is not something to depend on across
+    versions and devices. One visible key per row costs nothing and removes the
+    question."""
+    batch, kv_len = valid.shape
+    cols = torch.arange(kv_len, device=valid.device)
+    q_cols = cols[kv_len - q_len :]                                   # (q_len,)
+    allowed = valid[:, None, :] | (cols[None, None, :] == q_cols[None, :, None])  # (batch, q_len, kv_len)
+    mask = torch.zeros(batch, q_len, kv_len, device=valid.device)
+    mask.masked_fill_(~allowed, float("-inf"))
+    return mask.unsqueeze(1)
+
+
 class Attention(nn.Module):
     """Causal self-attention with Grouped-Query Attention: `n_kv_heads`
     key/value heads are shared across `n_heads // n_kv_heads` query heads
@@ -97,6 +125,9 @@ class Attention(nn.Module):
         self.n_kv_heads = config.n_kv_heads
         self.n_rep = config.n_heads // config.n_kv_heads
         self.head_dim = config.d_model // config.n_heads
+        # inference task 26: None = SDPA's own 1/sqrt(head_dim). Only passed on when set, so the default call is unchanged.
+        self.attention_scale = config.attention_scale
+        self._sdpa_scale = {} if config.attention_scale is None else {"scale": config.attention_scale}
 
         self.w_q = nn.Linear(config.d_model, config.n_heads * self.head_dim, bias=False)
         self.w_k = nn.Linear(config.d_model, config.n_kv_heads * self.head_dim, bias=False)
@@ -117,7 +148,8 @@ class Attention(nn.Module):
             self.k_norm = RMSNorm(self.head_dim)
 
     def forward(
-        self, x: torch.Tensor, positions: torch.Tensor, kv_cache=None, document_mask=None
+        self, x: torch.Tensor, positions: torch.Tensor, kv_cache=None, document_mask=None,
+        attn_mask=None,
     ) -> torch.Tensor:
         """moe-modernization Requirement 7.1-7.2: the non-trace path calls
         fused `F.scaled_dot_product_attention` instead of materializing an
@@ -146,8 +178,27 @@ class Attention(nn.Module):
         associative so the causal-plus-ALiBi-plus-document total is
         order-independent and, with `document_mask=None`, byte-identical to
         the pre-spec path (Requirement 10.3).
+
+        Inference spec task 6 (both inert defaults):
+
+        `positions` may be `(batch, seq_len)`: each row's tokens carry that
+        row's own positions (RoPE angles / ALiBi distances), which a batch of
+        different-length prompts, left-padded to a common width, needs. The
+        keys' positions are taken to continue each row's run by one per column
+        (`key_pos[b, j] = positions[b, 0] + j - (kv_len - seq_len)`), true for a
+        left-padded batch with or without a cache. The causal mask is built
+        from *column order* (a key may not come after its query in the cache),
+        which for such a batch is the same as comparing positions but does not
+        depend on pad tokens having sensible positions.
+
+        `attn_mask`: an extra additive `(batch, 1, seq_len, kv_len)` mask (e.g.
+        from `build_padding_mask`), added to the causal / ALiBi / document
+        masks. Leave at least one key visible to every query row (`build_padding_mask`
+        does); fused SDPA returns zeros for an all-masked row on torch 2.13, but that is not
+        guaranteed across versions.
         """
         batch, seq_len, _ = x.shape
+        per_row = positions.ndim == 2
 
         q = self.w_q(x).view(batch, seq_len, self.n_heads, self.head_dim).transpose(1, 2)
         k = self.w_k(x).view(batch, seq_len, self.n_kv_heads, self.head_dim).transpose(1, 2)
@@ -163,19 +214,31 @@ class Attention(nn.Module):
             k, v = kv_cache.append(k, v)
         kv_len = k.shape[-2]
 
-        key_positions = torch.arange(kv_len, device=x.device)
-        bias = self.positional.attention_bias_positions(positions, key_positions)
-        if bias is None and document_mask is None and kv_len == seq_len:
-            out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+        if per_row:
+            key_positions = positions[:, :1] + (
+                torch.arange(kv_len, device=x.device) - (kv_len - seq_len)
+            )  # (batch, kv_len)
         else:
-            attn_mask = _causal_position_mask(positions, kv_len, x.device, q.dtype)
-            if bias is not None:
-                attn_mask = attn_mask + bias.to(q.dtype).unsqueeze(0)
+            key_positions = torch.arange(kv_len, device=x.device)
+        bias = self.positional.attention_bias_positions(positions, key_positions)
+        if bias is None and document_mask is None and attn_mask is None and kv_len == seq_len:
+            out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True, **self._sdpa_scale)
+        else:
+            if per_row:
+                # (1, seq_len, kv_len) by column order; bias is (batch, heads, seq_len, kv_len)
+                columns = torch.arange(kv_len - seq_len, kv_len, device=x.device)
+                mask = _causal_position_mask(columns, kv_len, x.device, q.dtype)
+                if bias is not None:
+                    mask = mask + bias.to(q.dtype)
+            else:
+                mask = _causal_position_mask(positions, kv_len, x.device, q.dtype)
+                if bias is not None:
+                    mask = mask + bias.to(q.dtype).unsqueeze(0)
             if document_mask is not None:
-                attn_mask = attn_mask + document_mask.to(q.dtype)
-            out = F.scaled_dot_product_attention(
-                q, k, v, attn_mask=attn_mask, enable_gqa=True
-            )
+                mask = mask + document_mask.to(q.dtype)
+            if attn_mask is not None:
+                mask = mask + attn_mask.to(q.dtype)
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, enable_gqa=True, **self._sdpa_scale)
 
         out = out.transpose(1, 2).contiguous().view(batch, seq_len, self.n_heads * self.head_dim)
         return self.w_o(out)
@@ -216,7 +279,10 @@ class Attention(nn.Module):
             k = k.repeat_interleave(self.n_rep, dim=1)
             v = v.repeat_interleave(self.n_rep, dim=1)
 
-        scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)
+        if self.attention_scale is None:
+            scores = (q @ k.transpose(-2, -1)) / math.sqrt(self.head_dim)
+        else:                                   # inference task 26: an explicit multiplier replaces 1/sqrt(head_dim)
+            scores = (q @ k.transpose(-2, -1)) * self.attention_scale
 
         bias = self.positional.attention_bias(seq_len)
         if bias is not None:
@@ -312,8 +378,13 @@ class MLAAttention(nn.Module):
         return self.latent_dim + self.rope_head_dim
 
     def forward(
-        self, x: torch.Tensor, positions: torch.Tensor, kv_cache=None, document_mask=None
+        self, x: torch.Tensor, positions: torch.Tensor, kv_cache=None, document_mask=None,
+        attn_mask=None,
     ) -> torch.Tensor:
+        """`positions` / `attn_mask`: per-row positions and an extra additive
+        mask, exactly as in `Attention.forward` (inference spec task 6; both
+        inert defaults). MLA has no ALiBi, so only the RoPE angles and the mask
+        use them."""
         batch, seq_len, _ = x.shape
 
         c_kv_new = self.w_dkv(x)  # (batch, seq_len, latent_dim) -- the compressed cache entry
@@ -349,13 +420,19 @@ class MLAAttention(nn.Module):
         # Requirement 10.2) needs an explicit additive mask instead of
         # `is_causal`; with `document_mask=None` and no cache this is
         # byte-identical to the pre-spec path.
-        if document_mask is None and kv_len == seq_len:
+        if document_mask is None and attn_mask is None and kv_len == seq_len:
             out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
         else:
-            attn_mask = _causal_position_mask(positions, kv_len, x.device, q.dtype)
+            # per-row positions: causal order is column order (see `Attention.forward`)
+            q_axis = (
+                torch.arange(kv_len - seq_len, kv_len, device=x.device) if positions.ndim == 2 else positions
+            )
+            mask = _causal_position_mask(q_axis, kv_len, x.device, q.dtype)
             if document_mask is not None:
-                attn_mask = attn_mask + document_mask.to(q.dtype)
-            out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
+                mask = mask + document_mask.to(q.dtype)
+            if attn_mask is not None:
+                mask = mask + attn_mask.to(q.dtype)
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
 
         out = out.transpose(1, 2).contiguous().view(batch, seq_len, self.n_heads * self.head_dim)
         return self.w_o(out)

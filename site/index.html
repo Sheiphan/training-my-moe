@@ -64,7 +64,7 @@ td code{white-space:nowrap}
   <header>
     <div class="eyebrow">training-my-moe &middot; site/</div>
     <h1>QwenMoE Explorer</h1>
-    <p class="lede">Six pages for a Mixture-of-Experts transformer built from scratch. They are listed in the order that reads best for a first visit: the model at a glance, every tensor of one forward pass drawn to scale, its shape under any configuration, one token going through it, how the design evolved, and what each design choice measurably costs.</p>
+    <p class="lede">Seven pages for a Mixture-of-Experts transformer built from scratch. They are listed in the order that reads best for a first visit: the model at a glance, every tensor of one forward pass drawn to scale, its shape under any configuration, one token going through it, how the design evolved, what each design choice measurably costs, and, once it is serving requests, what a text stream must hold back.</p>
   </header>
 
   <section aria-labelledby="pages-h">
@@ -72,7 +72,7 @@ td code{white-space:nowrap}
     <p class="sub">Each page sits in its own folder with its own code and data, so changing one cannot break another. They share one copy of D3 and KaTeX in <code>site/shared/lib/</code>.</p>
     <div class="pages">
       <article class="card">
-        <div class="top"><span class="step">1 of 6</span><span class="path">site/model-figure/index.html</span></div>
+        <div class="top"><span class="step">1 of 7</span><span class="path">site/model-figure/index.html</span></div>
         <h3><small>What is the latest model?</small>Model at a glance</h3>
         <p>A paper-style architecture figure of <code>SCALE_300M</code> as trained on the H100 in journal 044: the block stack, a zoom into the Mixture-of-Experts layer and the grouped-query attention, and the SwiGLU inside each expert, with every size labelled. Also available as a standalone SVG.</p>
         <div class="meta">
@@ -82,7 +82,7 @@ td code{white-space:nowrap}
       </article>
 
       <article class="card">
-        <div class="top"><span class="step">2 of 6</span><span class="path">site/tensor-walk/index.html</span></div>
+        <div class="top"><span class="step">2 of 7</span><span class="path">site/tensor-walk/index.html</span></div>
         <h3><small>What shape is every tensor?</small>Tensor walk</h3>
         <p>An animated walk through one forward pass, every tensor drawn as a rectangle sized by its real rows and columns while the figure's camera follows along. Swap any part at any moment (norms, positions, GQA/MHA/MQA/MLA, sliding windows, expert shape and type, routing, balancing, per-layer patterns) and the figure and the chain of steps rebuild. Parts not in this repo are marked and cited.</p>
         <div class="meta">
@@ -92,7 +92,7 @@ td code{white-space:nowrap}
       </article>
 
       <article class="card">
-        <div class="top"><span class="step">3 of 6</span><span class="path">site/token-journey/architecture.html</span></div>
+        <div class="top"><span class="step">3 of 7</span><span class="path">site/token-journey/architecture.html</span></div>
         <h3><small>What shape is this model?</small>Architecture explorer</h3>
         <p>A live schematic of the whole network, driven by toggleable <code>ModelConfig</code> fields, with exact parameter-count and KV-cache arithmetic. It needs no checkpoint, so you can build any combination. When a combination has a trained checkpoint, it hands off to the token journey.</p>
         <div class="meta">
@@ -102,7 +102,7 @@ td code{white-space:nowrap}
       </article>
 
       <article class="card">
-        <div class="top"><span class="step">4 of 6</span><span class="path">site/token-journey/index.html</span></div>
+        <div class="top"><span class="step">4 of 7</span><span class="path">site/token-journey/index.html</span></div>
         <h3><small>What happens to one token?</small>Token journey</h3>
         <p>Step through a real forward pass of any of seven trained architectures, one operation at a time, with the real activations, attention weights and routing decisions at every step. The walkthrough changes shape per architecture; a QK-norm model has a step that other models do not.</p>
         <div class="meta">
@@ -112,7 +112,7 @@ td code{white-space:nowrap}
       </article>
 
       <article class="card">
-        <div class="top"><span class="step">5 of 6</span><span class="path">site/architecture-map/index.html</span></div>
+        <div class="top"><span class="step">5 of 7</span><span class="path">site/architecture-map/index.html</span></div>
         <h3><small>How did the model get this way?</small>Architecture map</h3>
         <p>The architecture as it stood after each of the 30 math docs, with that doc's new parts highlighted. Every part links to its by-hand derivation, its journal entry and the line of code that implements it, and shows what it receives from and feeds into.</p>
         <div class="meta">
@@ -122,13 +122,23 @@ td code{white-space:nowrap}
       </article>
 
       <article class="card">
-        <div class="top"><span class="step">6 of 6</span><span class="path">site/ablation/index.html</span></div>
+        <div class="top"><span class="step">6 of 7</span><span class="path">site/ablation/index.html</span></div>
         <h3><small>What does each choice actually cost?</small>Ablation study</h3>
         <p>Fourteen real compute-matched training runs that each change exactly one architectural axis, plus a separate multi-seed showdown of the three recommended presets with real seed-noise bands.</p>
         <div class="meta">
           <span><span class="mark" style="background:var(--e)"></span>Data: <code>site/ablation/data/ablation.js</code>, written by <code>uv run python scripts/run_ablation_study.py</code></span>
         </div>
         <a class="open" href="ablation/index.html">See the results &rarr;</a>
+      </article>
+
+      <article class="card">
+        <div class="top"><span class="step">7 of 7</span><span class="path">site/inference/index.html</span></div>
+        <h3><small>How do you serve a model to many people at once?</small>Inference course</h3>
+        <p>A course built from the work that was actually done: thirteen steps from "decode one prompt" to an engine that batches, pages its memory, schedules requests, shares prefixes and streams text. One page per task, laid out on a timeline, each with the idea, a calculator you can play with, the real measurements (and their limits), what went wrong, and questions to check yourself.</p>
+        <div class="meta">
+          <span><span class="mark" style="background:var(--cur)"></span>Pages built by <code>uv run python scripts/build_inference_course.py</code> from the real <code>qwenmoe</code> code; every calculator is replayed against the Python by <code>tests/test_site_inference.py</code></span>
+        </div>
+        <a class="open" href="inference/index.html">Start the course &rarr;</a>
       </article>
     </div>
   </section>
@@ -158,6 +168,7 @@ td code{white-space:nowrap}
         <tr><td>Token journey</td><td><code>site/token-journey/data/</code></td><td><code>scripts/export_trace.py</code></td><td>checkpoints in <code>runs/ablation_study/</code> and <code>runs/modernized_presets/</code></td></tr>
         <tr><td>Architecture map</td><td><code>site/architecture-map/</code></td><td><code>docs/math/build_architecture_footer.py</code></td><td>&mdash; (docs, journal and code are all in git)</td></tr>
         <tr><td>Ablation study</td><td><code>site/ablation/data/</code></td><td><code>scripts/run_ablation_study.py</code></td><td>training logs in <code>runs/ablation_study/</code> and <code>runs/modernized_presets/</code>; corpus cache in <code>.cache/data/</code> when training</td></tr>
+        <tr><td>Inference course</td><td><code>site/inference/</code></td><td><code>scripts/build_inference_course.py</code></td><td>&mdash; (the code, journal and docs are all in git; Qwen3&rsquo;s <code>config.json</code> is read from the Hugging Face cache when present)</td></tr>
       </tbody>
     </table></div>
   </section>

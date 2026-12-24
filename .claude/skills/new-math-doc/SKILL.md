@@ -1,6 +1,6 @@
 ---
 name: new-math-doc
-description: Use when writing or revising a docs/math/NNN-*.md derivation and its verify_NNN_*.py script, or when a number in a math doc or the qwenmoe code it describes changed. Trigger words: math doc, verify script, derive by hand, docs/math.
+description: Use when writing or revising a docs/math/<spec>/NNN-*.md derivation and its verify_NNN_*.py script, or when a number in a math doc or the qwenmoe code it describes changed. Trigger words: math doc, verify script, derive by hand, docs/math.
 ---
 
 # Add or update a math doc
@@ -9,9 +9,9 @@ A math doc is a first-principles, solved-by-hand derivation of one component, ca
 
 The full prompt for these docs is at the bottom of `docs/math/README.md` ("Prompt to generate a new entry"). Read it and follow it. In short:
 
-1. **Number and companion.** The doc mirrors a journal entry number. Read the companion `journey_of_a_model/NNN-*.md` first, and `004-attention-gqa.md` as the style reference.
-2. **Write the verify script first.** `docs/math/verify_NNN_<slug>.py`:
-   - Run it from the repo root (`uv run python docs/math/verify_NNN_<slug>.py`). Model it on `verify_005_moe_layer.py`.
+1. **Number and companion.** The doc mirrors a journal entry number. Read the companion `journey_of_a_model/<spec>/NNN-*.md` first, and `004-attention-gqa.md` as the style reference.
+2. **Write the verify script first.** `docs/math/<spec>/verify_NNN_<slug>.py` (same `<spec>` folder as the doc; find the repo root with `Path(__file__).resolve().parents[3]`):
+   - Run it from the repo root (`uv run python docs/math/<spec>/verify_NNN_<slug>.py`). Model it on `verify_005_moe_layer.py`.
    - Build the tiny config, pin the weights to the values written in the doc, and run both `forward_with_trace` (the explicit path the doc walks) and `forward` (the fused production path) when both exist.
    - Print every intermediate and `assert` the hand-computed result. Report the measured max difference between fused and explicit paths.
 3. **Write the doc** with one running example from start to end, a derivation before each computation, digit-by-digit arithmetic, a shape ledger, terms defined at first use, exact-versus-empirical marking, at least one Mermaid diagram, a "Questions that might come to mind" section, a symbol table, and verified citations. Quote the script's real output, never invented values.

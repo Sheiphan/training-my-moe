@@ -96,6 +96,41 @@ def apply_repetition_penalty(
     return logits
 
 
+def draw_from_cdf(probs: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
+    """Inverse-CDF sampling: `(B, V)` probabilities and `(B, 1)` uniforms in `[0, 1)` -> `(B, 1)` ids.
+
+    The id is the first one whose cumulative probability exceeds `u` times the total (the total is used, not 1, because a
+    float32 cumulative sum of 150k terms ends a hair away from 1). A token with probability 0 is never returned: its
+    cumulative sum equals its predecessor's, so it cannot be the first to exceed `u`; the one way to land past the end (`u`
+    rounding up to the total) is sent to the most probable token instead of to the last id.
+    """
+    probs = probs.float()                            # a bf16 running sum cannot resolve small steps: most tokens became undrawable
+    cdf = probs.cumsum(dim=-1)
+    idx = torch.searchsorted(cdf, u * cdf[:, -1:], right=True).clamp_(max=probs.size(-1) - 1)
+    return torch.where(probs.gather(-1, idx) > 0, idx, probs.argmax(dim=-1, keepdim=True))
+
+
+def filtered_probs(
+    next_logits: torch.Tensor,
+    temperature: float,
+    top_k: int | None,
+    top_p: float | None,
+    min_p: float | None = None,
+) -> torch.Tensor:
+    """`(rows, vocab)` logits -> the `(rows, vocab)` probabilities a sampled token is drawn from: scale by the
+    temperature, then `top_k` -> `top_p` -> `min_p` (each keeps at least the argmax), then softmax. Needs
+    `temperature > 0`. Split out of `_sample_next` (task 14) so that speculative decoding can ask for the target's
+    distribution at several positions without drawing from it; `_sample_next` calls it, so the two cannot drift."""
+    scaled_logits = next_logits.float() / temperature      # float32 whatever the model runs in (a no-op for float32 logits)
+    if top_k is not None:
+        scaled_logits = filter_top_k(scaled_logits, top_k)
+    if top_p is not None:
+        scaled_logits = filter_top_p(scaled_logits, top_p)
+    if min_p is not None:
+        scaled_logits = filter_min_p(scaled_logits, min_p)
+    return F.softmax(scaled_logits, dim=-1)
+
+
 def _sample_next(
     next_logits: torch.Tensor,
     temperature: float,
@@ -104,6 +139,7 @@ def _sample_next(
     min_p: float | None = None,
     repetition_penalty: float = 1.0,
     generated_ids: torch.Tensor | None = None,
+    generator: torch.Generator | None = None,
 ) -> torch.Tensor:
     """`(batch, vocab)` last-position logits -> `(batch, 1)` next token id.
 
@@ -115,19 +151,22 @@ def _sample_next(
     the argmax, so the set is never empty -- then softmax + multinomial.
     Shared verbatim by the cached and uncached decode loops so they can't
     drift.
+
+    `generator` (inference spec task 13): a per-request random source. `None` is the global generator and
+    `torch.multinomial`, exactly as before. With a generator the token is chosen by inverse-CDF sampling from
+    **one uniform number per row** taken from it (`draw_from_cdf`): the number comes from the generator wherever it
+    lives and only that one float moves to the logits' device, so a seeded request draws the same numbers on CPU,
+    MPS and CUDA without copying the probabilities (measured in journal 058: 2.4 ms against 1.0 ms per row at a
+    152k vocabulary).
     """
     if repetition_penalty != 1.0 and generated_ids is not None:
         next_logits = apply_repetition_penalty(next_logits, generated_ids, repetition_penalty)
     if temperature <= 0:
         return torch.argmax(next_logits, dim=-1, keepdim=True)
-    scaled_logits = next_logits / temperature
-    if top_k is not None:
-        scaled_logits = filter_top_k(scaled_logits, top_k)
-    if top_p is not None:
-        scaled_logits = filter_top_p(scaled_logits, top_p)
-    if min_p is not None:
-        scaled_logits = filter_min_p(scaled_logits, min_p)
-    probs = F.softmax(scaled_logits, dim=-1)
+    probs = filtered_probs(next_logits, temperature, top_k, top_p, min_p)
+    if generator is not None:
+        u = torch.rand(probs.size(0), 1, generator=generator, device=generator.device).to(probs.device)
+        return draw_from_cdf(probs, u)
     return torch.multinomial(probs, num_samples=1)
 
 
@@ -144,6 +183,7 @@ def generate(
     repetition_penalty: float = 1.0,
     device: str = "cpu",
     use_kv_cache: bool = False,
+    generator: torch.Generator | None = None,
 ) -> str:
     """Encodes `prompt`, autoregressively samples up to `max_new_tokens`
     more tokens, and decodes the full resulting sequence back to text
@@ -169,6 +209,10 @@ def generate(
     `repetition_penalty > 1.0` pushes down the logits of tokens already in
     the sequence. Both neutral by default (`None` / `1.0`) -> generation is
     identical to before this task (Requirement 11.3).
+
+    `generator` (inference spec task 13): a `torch.Generator` that supplies this call's random draws instead of
+    the global one, so a sampled run can be reproduced from a seed whatever else is drawing numbers. `None`
+    (the default) is the global generator, unchanged.
     """
     if max_new_tokens < 0:
         raise ValueError(f"max_new_tokens must be >= 0, got {max_new_tokens}")
@@ -209,7 +253,7 @@ def generate(
 
         next_token = _sample_next(
             logits[:, -1, :], temperature, top_k, top_p,
-            min_p=min_p, repetition_penalty=repetition_penalty, generated_ids=sequence,
+            min_p=min_p, repetition_penalty=repetition_penalty, generated_ids=sequence, generator=generator,
         )
         sequence = torch.cat([sequence, next_token], dim=1)
 

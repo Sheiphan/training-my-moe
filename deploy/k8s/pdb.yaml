@@ -1,0 +1,10 @@
+# Voluntary disruptions (a node drain, a cluster upgrade) may take one replica at a time, never two: with the capacity plan's
+# one spare replica, losing one is within what the fleet was sized for, losing two is not.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: qwenmoe-serve
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app: qwenmoe-serve}

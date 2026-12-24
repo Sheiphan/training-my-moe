@@ -1,0 +1,77 @@
+{
+ "fetched": "2026-12-06",
+ "note": "from https://huggingface.co/api/models/<repo>?blobs=true and .../raw/main/config.json; nothing here is a download of weights",
+ "qwen3_30b_a3b": {
+  "repo": "Qwen/Qwen3-30B-A3B",
+  "commit": "ad44e777bcd18fa416d9da3bd8f70d33ebb85d39",
+  "license": "apache-2.0",
+  "safetensors_total_parameters": 30532122624,
+  "dtype_counts": {
+   "BF16": 30532122624
+  },
+  "safetensors_files": {
+   "model-00001-of-00016.safetensors": 3999417504,
+   "model-00002-of-00016.safetensors": 3999974192,
+   "model-00003-of-00016.safetensors": 3997360832,
+   "model-00004-of-00016.safetensors": 3999975056,
+   "model-00005-of-00016.safetensors": 3999975400,
+   "model-00006-of-00016.safetensors": 3999975400,
+   "model-00007-of-00016.safetensors": 3999975472,
+   "model-00008-of-00016.safetensors": 3997362064,
+   "model-00009-of-00016.safetensors": 3999975408,
+   "model-00010-of-00016.safetensors": 3999975400,
+   "model-00011-of-00016.safetensors": 3999975408,
+   "model-00012-of-00016.safetensors": 3987400496,
+   "model-00013-of-00016.safetensors": 3997353632,
+   "model-00014-of-00016.safetensors": 3999975400,
+   "model-00015-of-00016.safetensors": 3999975400,
+   "model-00016-of-00016.safetensors": 1087928584
+  },
+  "tokenizer_json_sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+ },
+ "olmoe_1b_7b": {
+  "repo": "allenai/OLMoE-1B-7B-0924",
+  "commit": "6d84c48581ece794365f2b8e9cfb043c68ade9c5",
+  "license": "apache-2.0",
+  "safetensors_total_parameters": 6919161856,
+  "dtype_counts": {
+   "BF16": 6919161856
+  },
+  "safetensors_files": {
+   "model-00001-of-00003.safetensors": 4997744872,
+   "model-00002-of-00003.safetensors": 4997235176,
+   "model-00003-of-00003.safetensors": 3843741912
+  },
+  "tokenizer_json_sha256": null
+ },
+ "granite_3_0_1b_a400m": {
+  "repo": "ibm-granite/granite-3.0-1b-a400m-base",
+  "commit": "d91cbed802d85eb1b32374623331f6ab2b37403a",
+  "license": "apache-2.0",
+  "safetensors_total_parameters": 1384956928,
+  "dtype_counts": {
+   "F32": 1384956928
+  },
+  "safetensors_files": {
+   "model-00001-of-00002.safetensors": 4897844128,
+   "model-00002-of-00002.safetensors": 642009944
+  },
+  "tokenizer_json_sha256": null
+ },
+ "deepseek_v2_lite": {
+  "repo": "deepseek-ai/DeepSeek-V2-Lite",
+  "commit": "604d5664dddd88a0433dbae533b7fe9472482de0",
+  "license": "other",
+  "safetensors_total_parameters": 15706484224,
+  "dtype_counts": {
+   "BF16": 15706484224
+  },
+  "safetensors_files": {
+   "model-00001-of-000004.safetensors": 8594887408,
+   "model-00002-of-000004.safetensors": 8591757448,
+   "model-00003-of-000004.safetensors": 8590718520,
+   "model-00004-of-000004.safetensors": 5636263200
+  },
+  "tokenizer_json_sha256": null
+ }
+}

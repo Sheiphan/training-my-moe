@@ -1,0 +1,51 @@
+# Alerts for the symptoms in docs/runbook-inference-serving.md. Needs the Prometheus Operator's PrometheusRule CRD.
+# UNTESTED against a Prometheus; the metric names are checked against the server's real /metrics page by
+# tests/test_deploy_manifests.py. Thresholds are starting points to tune against your own SLO, not measurements.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: qwenmoe-serve
+spec:
+  groups:
+    - name: qwenmoe-serve
+      rules:
+        - alert: QwenmoeEngineStalled
+          expr: qwenmoe_engine_heartbeat_age_seconds > 20
+          for: 10s
+          labels: {severity: page}
+          annotations: {summary: "engine loop has not finished an iteration for 20 s (watchdog restarts it at 30 s + liveness)", runbook: "docs/runbook-inference-serving.md#engine-stalled"}
+        - alert: QwenmoeNotReady
+          expr: qwenmoe_ready == 0
+          for: 5m
+          labels: {severity: page}
+          annotations: {summary: "a replica has been not-ready for 5 minutes (past a normal model load)", runbook: "docs/runbook-inference-serving.md#replica-not-ready"}
+        - alert: QwenmoeShedding
+          expr: sum(rate(qwenmoe_rejected_requests_total{reason="queue_full"}[2m])) / sum(rate(qwenmoe_http_requests_total{path="/v1/completions"}[2m])) > 0.01
+          for: 5m
+          labels: {severity: ticket}
+          annotations: {summary: "more than 1% of completions are answered 429: the fleet is at its knee, scale out", runbook: "docs/runbook-inference-serving.md#shedding-429"}
+        - alert: QwenmoeQueueDeep
+          expr: avg(qwenmoe_queue_depth) > 2
+          for: 2m
+          labels: {severity: ticket}
+          annotations: {summary: "requests are waiting for a slot on the average replica (the autoscaling signal)", runbook: "docs/runbook-inference-serving.md#queue-deep"}
+        - alert: QwenmoeKvCacheNearlyFull
+          expr: max(qwenmoe_kv_blocks_used / qwenmoe_kv_blocks_total) > 0.9
+          for: 5m
+          labels: {severity: ticket}
+          annotations: {summary: "a replica's KV pool is over 90% used: preemptions (recompute) follow", runbook: "docs/runbook-inference-serving.md#kv-cache-full"}
+        - alert: QwenmoePreempting
+          expr: sum(rate(qwenmoe_preemptions_total[5m])) > 0
+          for: 10m
+          labels: {severity: ticket}
+          annotations: {summary: "requests are being evicted from the KV cache and recomputed", runbook: "docs/runbook-inference-serving.md#kv-cache-full"}
+        - alert: QwenmoeTtftSloBurn
+          expr: histogram_quantile(0.99, sum by (le) (rate(qwenmoe_ttft_seconds_bucket[5m]))) > 2
+          for: 5m
+          labels: {severity: page}
+          annotations: {summary: "fleet p99 TTFT over 2 s (the SLO the plan was sized for); percentiles are computed from merged buckets, not averaged", runbook: "docs/runbook-inference-serving.md#slo-burn"}
+        - alert: QwenmoeTimeouts
+          expr: sum(rate(qwenmoe_requests_total{outcome="timeout"}[5m])) > 0
+          for: 5m
+          labels: {severity: ticket}
+          annotations: {summary: "requests are hitting request_timeout_s: something is stuck or far too slow", runbook: "docs/runbook-inference-serving.md#stuck-request"}

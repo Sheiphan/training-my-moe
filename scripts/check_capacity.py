@@ -4,7 +4,7 @@ this machine's memory -- or, given no config, recommends a safe target
 total-param count for this machine. Standalone hardware-capacity ask (not
 a moe-modernization spec task); the formulas here are calibrated from real
 `torch.mps` peak-memory measurements on an M4 Pro/24GB Mac -- see
-`journey_of_a_model/037-capacity-and-scale-runs.md` for the raw numbers.
+`journey_of_a_model/moe-modernization/037-scale-presets-and-capacity-check.md` for the raw numbers.
 
 Usage:
     uv run python scripts/check_capacity.py                                # recommend a safe target for this machine
@@ -187,7 +187,8 @@ def estimate_params(config: ModelConfig) -> tuple[int, int]:
     if config.attention_variant == "mla":
         rope_head_dim = head_dim // 2
         attn_params = (
-            config.d_model * config.mla_latent_dim  # w_dkv
+            config.d_model * (config.n_heads * head_dim)  # w_q (was missing: found by the inference spec, task 2)
+            + config.d_model * config.mla_latent_dim  # w_dkv
             + config.mla_latent_dim * (config.n_heads * head_dim)  # w_uk
             + config.mla_latent_dim * (config.n_heads * head_dim)  # w_uv
             + config.d_model * (config.n_heads * rope_head_dim)  # w_qr
@@ -204,6 +205,14 @@ def estimate_params(config: ModelConfig) -> tuple[int, int]:
             + qk_norm_params
         )
     attention_total_per_layer = config.d_model + attn_params  # + attn_norm
+
+    if config.ffn_type == "dense":  # one plain FFN per layer, fully active (inference spec task 8a)
+        ffn_per_layer = config.d_model + expert_params  # moe_norm + the FFN
+        embedding = config.vocab_size * config.d_model + config.d_model
+        if not config.tie_word_embeddings:
+            embedding += config.vocab_size * config.d_model
+        total = embedding + config.n_layers * (attention_total_per_layer + ffn_per_layer)
+        return total, total
 
     router_params = config.d_model * config.n_routed_experts
     moe_total_per_layer = (

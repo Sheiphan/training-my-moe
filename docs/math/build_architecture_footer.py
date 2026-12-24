@@ -14,6 +14,7 @@ in place on every run. Nothing outside the markers is ever touched.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -77,6 +78,27 @@ NODES: dict[str, tuple[str, int, str, int | None]] = {
     "STREAM": ("Incremental BPE trainer + streamed corpus prep", 39, "data", None),
     "SAMPLER": ("StepOffsetSampler + checkpoint retention", 41, "train", None),
     "ROOF": ("MFU + roofline: why the MoE dispatch is slow", 44, "tool", None),
+    "BUDGET": ("KV budget + decode roofline: bytes, FLOPs, floor", 47, "infer", None),
+    "BENCH": ("Benchmark harness: percentiles, open vs closed loop", 48, "infer", None),
+    "PROF": ("Decode profile: 60 host syncs per step", 49, "infer", None),
+    "PADMASK": ("Per-row positions + padding mask", 50, "infer", None),
+    "MOEPAD": ("MoE token_mask: pads never reach the router", 51, "infer", None),
+    "REAL": ("Real model: dense Qwen3-1.7B via hf_import", 52, "infer", None),
+    "BATCHGEN": ("Batched generation: slots, padding waste, roofline check", 53, "infer", None),
+    "PAGED": ("Paged KV cache: blocks, block tables, gather", 54, "infer", None),
+    "ENGINE": ("Continuous-batching engine: scheduler, preemption", 55, "infer", None),
+    "CHUNK": ("Chunked prefill: long prompts beside decode rows", 56, "infer", None),
+    "PREFIX": ("Prefix cache: chained block keys, verified hits, LRU", 57, "infer", None),
+    "STREAM": ("Streaming: per-request seeds, stop strings, incremental detokenization", 58, "infer", None),
+    "SPEC": ("Speculative decoding: draft, verify in one forward, roll back", 59, "infer", None),
+    "QUANT": ("Quantization: int8/int4 weights, int8 KV cache, dequantize-then-matmul", 61, "infer", None),
+    "MOEINF": ("MoE at inference: experts touched, imbalance, expert-parallel straggler, gather path", 62, "infer", None),
+    "SERVE": ("Serving surface: HTTP + SSE, one engine thread, metrics, readiness, drain", 63, "infer", None),
+    "CAP": ("Capacity, overload and faults: sustainable rate, replicas, bounded queue, watchdog", 64, "infer", None),
+    "HALF": ("Half precision on a device: float32 positions and sampling, engine error against float32", 65, "infer", None),
+    "GRANITE": ("Real MoE import: Granite's four scalars, fused experts split, streaming loader", 67, "infer", None),
+    "DENSEMOE": ("Dense against MoE on one laptop: the byte floor of a step, how far each model sits above it", 70, "infer", None),
+    "MOEREAL": ("MoE inference on real routing: experts touched from popularity, the N/k imbalance bound, the per-step expert-weight copy", 69, "infer", None),
 }
 
 GROUPS = [
@@ -123,6 +145,37 @@ EDGES: list[tuple[str, str, str, str, int | None]] = [
     ("ROUTER", "BAL", "", DOT, None), ("ATTN", "SPREAD", "", DOT, None),
     ("STREAM", "TOK", "merges, faster", DOT, None), ("STREAM", "DATA", "int32 tokens", DOT, None),
     ("SAMPLER", "DATA", "window offsets", DOT, None), ("ROOF", "BATCH", "explains its cost", DOT, None),
+    ("BUDGET", "KVC", "sizes its bytes", DOT, None), ("GEN", "BENCH", "timed by", DOT, None),
+    ("BUDGET", "BENCH", "floor to compare", DOT, None), ("BENCH", "PROF", "gap to explain", DOT, None),
+    ("PROF", "BATCH", "its syncs + re-stacking", DOT, None),
+    ("PADMASK", "ATTN", "hides padding", DOT, None), ("PADMASK", "POS", "per-row positions", DOT, None),
+    ("MOEPAD", "ROUTER", "drops pads first", DOT, None), ("PADMASK", "MOEPAD", "same batch", DOT, None),
+    ("REAL", "BUDGET", "same arithmetic", DOT, None), ("REAL", "PROF", "contrast: device-bound", DOT, None),
+    ("PADMASK", "BATCHGEN", "makes ragged batches exact", DOT, None), ("MOEPAD", "BATCHGEN", "pads out of routing", DOT, None),
+    ("BUDGET", "BATCHGEN", "floor per batch size", DOT, None), ("REAL", "BATCHGEN", "Part B model", DOT, None),
+    ("BATCHGEN", "PAGED", "same batch, paged storage", DOT, None), ("KVC", "PAGED", "same protocol, same K/V", DOT, None),
+    ("BUDGET", "PAGED", "bytes it reserves", DOT, None),
+    ("PAGED", "ENGINE", "one block table per request", DOT, None), ("BATCHGEN", "ENGINE", "static -> continuous", DOT, None),
+    ("PADMASK", "ENGINE", "ragged decode rows", DOT, None),
+    ("ENGINE", "CHUNK", "same scheduler, smaller steps", DOT, None), ("PAGED", "CHUNK", "chunks write into blocks", DOT, None),
+    ("PAGED", "PREFIX", "shares full blocks", DOT, None), ("CHUNK", "PREFIX", "prefill starts at any token", DOT, None),
+    ("ENGINE", "PREFIX", "admission looks up a prefix", DOT, None),
+    ("ENGINE", "STREAM", "each event carries text", DOT, None), ("TOK", "STREAM", "token_bytes", DOT, None),
+    ("ENGINE", "SPEC", "verify forward per decode row", DOT, None), ("PAGED", "SPEC", "truncate rolls the cache back", DOT, None),
+    ("MTP", "SPEC", "the head as a drafter", DOT, None), ("STREAM", "SPEC", "one draw per committed token", DOT, None),
+    ("ENGINE", "QUANT", "converts a copy of the model", DOT, None), ("PAGED", "QUANT", "int8 rows in blocks", DOT, None),
+    ("BUDGET", "QUANT", "bytes per weight, bytes per token", DOT, None),
+    ("ROUTER", "MOEINF", "real routing counts", DOT, None), ("EXPERTS", "MOEINF", "which experts a step reads", DOT, None),
+    ("ENGINE", "MOEINF", "gather threshold per forward", DOT, None), ("BUDGET", "MOEINF", "uniform-routing floor, measured", DOT, None),
+    ("ENGINE", "SERVE", "one thread owns it; add_request / cancel / step", DOT, None), ("STREAM", "SERVE", "text deltas become SSE events", DOT, None),
+    ("SERVE", "CAP", "a measured curve, an SLO, a bounded queue, a watchdog", DOT, None),
+    ("QUANT", "HALF", "bf16, the one speedup: what it may round", DOT, None), ("ENGINE", "HALF", "checked against generate() on the device", DOT, None),
+    ("REAL", "GRANITE", "a second family in the same importer", DOT, None), ("ROUTER", "GRANITE", "same weights: softmax over top-k logits = renormalised top-k", DOT, None),
+    ("EXPERTS", "GRANITE", "fused tensors split into per-expert w_gate / w_up / w_down", DOT, None),
+    ("MOEINF", "MOEREAL", "the same measurements on a trained router", DOT, None), ("GRANITE", "MOEREAL", "the real MoE that is measured", DOT, None),
+    ("EXPERTS", "MOEREAL", "the stacked expert weights copied every step", DOT, None),
+    ("MOEREAL", "DENSEMOE", "the real-router measurements it builds on", DOT, None), ("REAL", "DENSEMOE", "the dense model it is compared with", DOT, None),
+    ("BUDGET", "DENSEMOE", "bytes a step must read", DOT, None),
 ]
 
 # n -> (short title, what it adds, code, example/continuity note)
@@ -226,6 +279,71 @@ DOCS: dict[int, tuple[str, str, str, str]] = {
     44: ("MFU and the roofline", "FLOPs per token, MFU from measured throughput, the profile shares, bytes-moved vs bandwidth, and the capacity-factor tail",
          "qwenmoe/model/moe.py, qwenmoe/train/scaling.py",
          "**Reuses the real `SCALE_300M` preset** (not a toy); measured H100 figures enter as labelled inputs. Also covers journal 045."),
+    47: ("KV budget and the decode roofline", "KV bytes per token (GQA and MLA), the weight bytes a decode step reads, FLOPs per token, arithmetic intensity, the batch ceiling and crossover",
+         "qwenmoe/infer/budget.py, qwenmoe/infer/hardware.py",
+         "Own 600-parameter `TINY` config by hand, then the real `SCALE_300M`; measured device bandwidth and matmul throughput enter as labelled inputs. Journal 046 has no math doc."),
+    48: ("Percentiles, queues and the baseline", "TTFT/TPOT/ITL, percentile interpolation and when p99 is resolved, Poisson arrivals, Lindley's queue recursion, Pollaczek-Khinchine, and the measured `generate()` baseline",
+         "qwenmoe/infer/bench.py, workload.py, backends.py",
+         "Hand-built five-request queue and `[1..5]`; measured baseline figures enter as labelled inputs and are compared with 047's floor."),
+    49: ("Where the decode step goes", "host-device syncs counted per operator, the cost of one sync, re-stacking traffic, what hooks and the profiler can and cannot resolve, and an estimated step budget",
+         "scripts/profile_decode.py, qwenmoe/model/moe.py",
+         "**Reuses the real `SCALE_300M` config** (as 044 and 047); measured profile figures enter as labelled inputs."),
+    50: ("Ragged batches: positions and masks", "left-padded layout of three prompts, why RoPE/ALiBi ignore a constant shift, the padding mask of one row, and where per-row positions are actually needed",
+         "qwenmoe/model/attention.py, positional.py, transformer.py",
+         "Hand-worked three-prompt layout; the real seeded tiny model compared with each row run alone."),
+    51: ("The MoE ignores padding", "what a pad token does to a router's load counts, balancer, aux loss and expert reads, and the masked path that removes it",
+         "qwenmoe/model/moe.py",
+         "**Reuses doc 050's three-prompt batch**; the real seeded `MoELayer`, with and without `token_mask`."),
+    52: ("A real model through the same engine", "Qwen3-1.7B's parameters by hand, its configuration next to ours, floors and how far each model runs above its own, and parity with transformers",
+         "qwenmoe/infer/hf_import.py, qwenmoe/model/block.py",
+         "**Reuses the real `SCALE_300M` config and 047's budget arithmetic** for Part A; Part B is Qwen3-1.7B's published config."),
+    53: ("Batched generation", "slot accounting for a left-padded batch, the expected width of a ragged batch, experts touched, the floor per batch size against measured step times on both models, and what was excluded",
+         "qwenmoe/infer/batch.py, scripts/bench_batch.py",
+         "**Reuses 047's budget arithmetic and 050/051's padding stack**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    54: ("The paged KV cache", "internal fragmentation by hand (at most b-1 slots per sequence), reserved-vs-live memory for three schemes on a seeded mixed-length workload, block-table indexing, the gather layout of a ragged batch, and what the gather costs against torch.cat",
+         "qwenmoe/infer/paged_cache.py, scripts/bench_paged.py",
+         "**Reuses 047's KV bytes per token and 053's batch driver**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    55: ("Continuous batching", "a three-request timeline under static and continuous batching, admission and preemption arithmetic, the expected slot waste of a static batch, and what the engine bought against both baselines",
+         "qwenmoe/infer/scheduler.py, qwenmoe/infer/engine.py",
+         "**Reuses 053's slot accounting and expected-maximum formula and 054's block pool**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    56: ("Chunked prefill", "a long prompt split into chunks beside decode rows (scheduler arithmetic), chunk and block boundaries, a two-parameter cost model of an iteration, and why a p99 over all gaps can get worse while the worst gap improves",
+         "qwenmoe/infer/scheduler.py, qwenmoe/infer/engine.py",
+         "**Reuses 055's scheduler and engine, 054's paged cache and 049's host-bound versus device-bound split**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    57: ("Prefix caching", "chained block keys and why a block's key includes its parent, verified hits and forced collisions, what a hit saves (the cap, idle blocks a hit revives), the exact maximum a shared-prefix workload can save, and how release order decides what eviction strands",
+         "qwenmoe/infer/prefix_cache.py, qwenmoe/infer/paged_cache.py",
+         "**Reuses 054's block pool, 055's scheduler, 056's prefill-from-any-token and its cost model**; Part A is `SCALE_300M`, Part B is Qwen3-1.7B (052)."),
+    58: ("Sampling and streaming", "inverse-CDF sampling from one uniform number per token, why a request needs its own random stream, the UTF-8 arithmetic of a token that ends inside a character, and what a stop string forces a stream to hold back",
+         "qwenmoe/infer/streaming.py, qwenmoe/model/generate.py, qwenmoe/infer/engine.py",
+         "**Reuses 055's engine and 007's byte-level BPE**; Part A is `SCALE_300M` (a 4,097-token vocabulary that merged no multi-byte character), Part B is Qwen3-1.7B (052; 152k tokens)."),
+    59: ("Speculative decoding", "the verify forward and the greedy rule, why a rolled-back cache is exact, expected tokens per forward as a series and a closed form, the proof that the rejection rule keeps the target distribution (and the coupling that makes a seeded request unchanged), what the MTP head is fed, and what a longer forward costs by the roofline",
+         "qwenmoe/infer/speculative.py, qwenmoe/infer/engine.py, qwenmoe/model/mtp.py",
+         "**Reuses 055's engine, 054's `BlockTable.truncate`, 058's per-request generator and 028's MTP head**; Part A is `SCALE_300M` and a tiny char-level model that has a head, Part B is Qwen3-1.7B (052; no head, n-gram only)."),
+    61: ("Quantization", "the symmetric per-group scheme on four weights, the half-step error bound and that it is tight, two int4 values in one byte, bytes per weight and the exact byte count of a converted model, the rms error of a quantized matmul, why decode can benefit and prefill cannot, what dequantize-then-matmul moves instead, and why the router stays in full precision",
+         "qwenmoe/infer/quant.py, qwenmoe/infer/paged_cache.py, qwenmoe/infer/engine.py",
+         "**Reuses 047's roofline, 054's paged cache and 055's engine**; Part A is `SCALE_300M` (step 1,231, barely trained), Part B is Qwen3-1.7B (052; fully trained, 152k vocabulary)."),
+    62: ("MoE at inference", "the distinct experts a batch touches (enumerated, then the closed form), the bytes a step reads against a dense model of equal active size, the imbalance factor and why a perfect router is uneven at a small batch, expert-parallel volume and the straggler worked by hand (and for every one-token case), and what the gather path copies",
+         "qwenmoe/infer/moe_stats.py, qwenmoe/infer/ep_model.py, qwenmoe/model/moe.py",
+         "**Reuses 047's roofline, 005's MoE layer and 051's token mask**; Part A is `SCALE_300M` (the only MoE model here, step 1,231, an under-trained router), Part B is Qwen3-1.7B (052; dense: the comparator)."),
+    63: ("The serving surface", "what a histogram stores and how a quantile is read back from it (eight observations by hand), the worst-case error of a bucket grid, why histograms add across replicas and percentiles do not, the bytes one SSE event costs on the wire, a queued request's wait from counting iterations (predicted, then measured), and Little's law over a closed loop",
+         "qwenmoe/infer/metrics.py, qwenmoe/infer/server.py",
+         "**Reuses 048's percentiles and queue arithmetic and 058's streams**; a tiny model with a sleep in the runner, so the arithmetic has something to predict (the 300M numbers are in the journal)."),
+    64: ("Capacity, overload and faults", "the sustainable rate of one replica from a measured curve (the last point inside the SLO, the knee never interpolated), replicas for 3,000 users by the response-time law and Little's law (151, estimated), the refusals, a bounded queue at 5.19 req/s (p99 TTFT 15.9 s unbounded, 3.06, 2.52, 2.15 s for bounds 8, 4, 2) and a prediction about it that was wrong by 37% and 75%, what a kernel send buffer absorbs from a client that never reads (463,730 bytes against 6,320 when capped), and four faults with their end state read from the block pool",
+         "qwenmoe/infer/capacity.py, qwenmoe/infer/loadtest.py, qwenmoe/infer/server.py",
+         "**Reuses 063's server and 048's percentiles and SLO**; the curve and overload numbers are MEASURED inputs from `runs/infer_bench/capacity/` (git-ignored, pinned in the script, labelled), the faults and the socket buffers run live on a tiny model"),
+    65: ("Half precision at inference", "what bf16 rounds (8 significant bits), RoPE frequencies rounded by a dtype move and what that does to an attention score and to Qwen3's perplexity (+0.27% against +0.20% fixed), why a bf16 cumulative sum can draw only 506 of 1,000 equal tokens (34% and 87% of the mass lost on random logits), time per token by events against tokens, and the half-precision correctness criterion: the engine's logit error against float32 held to twice the plain model's",
+         "qwenmoe/model/positional.py, qwenmoe/model/generate.py, qwenmoe/infer/smoke.py",
+         "**Reuses 058's inverse-CDF sampling, 061's bf16 variant and 060's oracle**; the Qwen3 perplexities are MEASURED inputs (git-ignored, pinned in the script), everything else runs live on the CPU"),
+    67: ("Importing a real mixture-of-experts", "Granite-3.0 MoE's four scalars on small numbers (an attention scale of 1/64 against 1/8 as a softmax temperature: weights (0.504999, 0.306297, 0.188704) against (0.981647, 0.017979, 0.000373); the residual multiplier; why RMSNorm does not erase the embedding multiplier; a logits scaling that greedy decoding cannot see), the fused expert tensor split on a two-expert example, why softmax over the top-k logits equals the renormalised top-k, and the loader's memory (5.35 GiB derived, 5.36 measured; a bf16 target 2.77 GiB against 5.9-6.2 for an fp32 model first)",
+         "qwenmoe/infer/hf_import.py, qwenmoe/model/attention.py, qwenmoe/model/block.py, qwenmoe/model/transformer.py",
+         "**Reuses 062's router and 052's importer**; every number runs live on the CPU against the real modules; the parameter counts are DERIVED from `config.json` (journal 066), nothing was downloaded."),
+    69: ("MoE inference on real routing", "the distinct experts a batch touches for 32 experts and top-8 (the hypergeometric overlap of two tokens, then 32(1-0.75^T)), the bytes a step reads (126,665,728 shared parameters + 24 layers of touched experts at 1,572,864 each: x1.00 at one token, x2.53 at eight, ceiling x3.11), why the imbalance factor can never exceed N/k = 4 and two of Granite's layers sit exactly on it (an expert every token chose), the touched count predicted from each expert's own popularity (a four-expert example worked by hand, then Granite: within 0.4 experts at every batch size where uniform is off by up to 3.4), the one-token expert-parallel slowdown by enumeration (x1.24, x1.66, x2.31 on 2, 4, 8 devices; ESTIMATED), the per-step expert-weight copy (1.125 GiB at one token, 4.5 GiB for a prefill; 26-31% of a measured decode step) and the gather path's extra copy against the bytes that explain it",
+         "qwenmoe/infer/moe_stats.py, scripts/bench_moe.py",
+         "**Reuses 062's formulas for 32 experts and top-8, 067's Granite config and 065's measured bandwidth**; the run values are MEASURED pins the script re-reads from the git-ignored JSON when it exists; every expert-parallel number is ESTIMATED.",
+         ),
+    70: ("Dense against MoE on one laptop", "the bytes a decode step must read: Qwen3-1.7B's 1,720,574,976 parameters (built from its shape: 4 x 1,720,574,976 = 6,882,299,904 B every step) against Granite's shared part plus the experts touched (1,715 MB at one token, 4,910 MB at sixteen: 4.0 to 1.4 times fewer), the floor each implies at this laptop's measured 213.4 GB/s (32.25 ms against 8.03 ms at one token), and where each measured step sits above its own floor (Qwen3 x1.48, Granite x10.0 at one token; Granite's step 1.68 to 2.40 times Qwen3's); the expert copy of 069 accounts for 29% of Granite's gap, the rest is unexplained",
+         "qwenmoe/infer/budget.py, scripts/bench_batch.py",
+         "**Reuses 069's touched-expert means and 062's byte arithmetic, 052's parameter count and 065's measured bandwidth**; the step times are MEASURED pins the script re-reads from the git-ignored JSON when it exists.",
+         ),
 }
 
 
@@ -244,11 +362,11 @@ REFS: dict[str, tuple[str, str]] = {
     "POS": ("qwenmoe/model/positional.py", r"^class RotaryEmbedding"),
     "ATTN": ("qwenmoe/model/attention.py", r"^class Attention"),
     "MLA": ("qwenmoe/model/attention.py", r"^class MLAAttention"),
-    "SDPA": ("qwenmoe/model/attention.py", r"out = F\.scaled_dot_product_attention\(q, k, v, is_causal=True, enable_gqa=True\)"),
+    "SDPA": ("qwenmoe/model/attention.py", r"out = F\.scaled_dot_product_attention\(q, k, v, is_causal=True, enable_gqa=True"),
     "QKN": ("qwenmoe/model/attention.py", r"self\.q_norm = RMSNorm"),
     "DOCM": ("qwenmoe/model/attention.py", r"^def build_document_mask"),
     "KVC": ("qwenmoe/model/kv_cache.py", r"^class LayerKVCache"),
-    "R1": ("qwenmoe/model/block.py", r"x = x \+ self\.attn\("),
+    "R1": ("qwenmoe/model/block.py", r"x = x \+ \(attn_out"),
     "N2": ("qwenmoe/model/block.py", r"self\.moe_norm = RMSNorm"),
     "ROUTER": ("qwenmoe/model/moe.py", r"^class Router"),
     "EXPERTS": ("qwenmoe/model/moe.py", r"^class SwiGLUExpert"),
@@ -257,7 +375,7 @@ REFS: dict[str, tuple[str, str]] = {
     "SIG": ("qwenmoe/model/moe.py", r"affinities = torch\.sigmoid\(router_logits\)"),
     "SEQBAL": ("qwenmoe/model/moe.py", r"def sequence_balance_loss"),
     "BATCH": ("qwenmoe/model/moe.py", r"^def dispatch_batched"),
-    "R2": ("qwenmoe/model/block.py", r"x = x \+ moe_out"),
+    "R2": ("qwenmoe/model/block.py", r"x = x \+ \(moe_out"),
     "LOSS": ("qwenmoe/train/trainer.py", r"loss = F\.cross_entropy"),
     "OPT": ("qwenmoe/train/optim.py", r"^def build_optimizer"),
     "CLIP": ("qwenmoe/train/optim.py", r"^def split_param_groups"),
@@ -279,11 +397,43 @@ REFS: dict[str, tuple[str, str]] = {
     "STREAM": ("qwenmoe/tokenizer/bpe.py", r"^class ByteBPETokenizer"),
     "SAMPLER": ("qwenmoe/data/sampler.py", r"^class StepOffsetSampler"),
     "ROOF": ("qwenmoe/model/moe.py", r"^def dispatch_batched"),
+    "BUDGET": ("qwenmoe/infer/budget.py", r"^def decode_step\("),
+    "BENCH": ("qwenmoe/infer/bench.py", r"^def percentile\("),
+    "PROF": ("scripts/profile_decode.py", r"^def decode_steps"),
+    "PADMASK": ("qwenmoe/model/attention.py", r"^def build_padding_mask"),
+    "MOEPAD": ("qwenmoe/model/moe.py", r"^    def _forward_masked"),
+    "REAL": ("qwenmoe/infer/hf_import.py", r"^def load_qwen3"),
+    "BATCHGEN": ("qwenmoe/infer/batch.py", r"^def generate_batch"),
+    "PAGED": ("qwenmoe/infer/paged_cache.py", r"^class BlockPool"),
+    "ENGINE": ("qwenmoe/infer/engine.py", r"^class Engine"),
+    "CHUNK": ("qwenmoe/infer/scheduler.py", r"^    def _plan_chunked"),
+    "PREFIX": ("qwenmoe/infer/prefix_cache.py", r"^class PrefixCache"),
+    "STREAM": ("qwenmoe/infer/streaming.py", r"^class TokenStream"),
+    "SPEC": ("qwenmoe/infer/speculative.py", r"^class NgramDrafter"),
+    "QUANT": ("qwenmoe/infer/quant.py", r"^class QuantLinear"),
+    "MOEINF": ("qwenmoe/infer/moe_stats.py", r"^class RoutingRecorder"),
+    "SERVE": ("qwenmoe/infer/server.py", r"^class InferenceServer"),
+    "CAP": ("qwenmoe/infer/capacity.py", r"^def plan"),
+    "HALF": ("qwenmoe/infer/smoke.py", r"^def run_smoke"),
+    "GRANITE": ("qwenmoe/infer/hf_import.py", r"^def convert_tensor"),
+    "MOEREAL": ("qwenmoe/infer/moe_stats.py", r"^class StackTimer"),
+    "DENSEMOE": ("qwenmoe/infer/budget.py", r"^def weight_params"),
 }
 ROOT = HERE.parent.parent
 
 ORDER = sorted(DOCS)
-VERIFY = {n: sorted(p.name for p in HERE.glob(f"verify_{n:03d}_*.py"))[0] for n in DOCS}
+VERIFY = {n: sorted(p.name for p in HERE.glob(f"*/verify_{n:03d}_*.py"))[0] for n in DOCS}
+
+
+def spec_of(n: int) -> str:
+    """The folder a numbered entry lives in, named after the spec in .kiro/specs/ that it belongs to.
+    Entries 039-045 (real data, long runs, the H100) have no spec of their own; they continue moe-modernization."""
+    return "qwen-moe-from-scratch" if n <= 16 else "moe-modernization" if n <= 45 else "inference-engineering"
+
+
+def rel(page_dir: Path, target: Path) -> str:
+    """Relative link from a page in `page_dir` to `target`."""
+    return os.path.relpath(target, page_dir)
 
 
 
@@ -302,36 +452,44 @@ def code_ref(node: str) -> tuple[str, int] | None:
 
 
 def journal_file(n: int) -> str:
-    m = sorted((ROOT / "journey_of_a_model").glob(f"{n:03d}-*.md"))
+    m = sorted((ROOT / "journey_of_a_model" / spec_of(n)).glob(f"{n:03d}-*.md"))
     assert len(m) == 1, (n, m)
     return m[0].name
 
 
-def links(node: str, base: str) -> dict[str, str]:
-    """Markdown-ready links for a node. `base` is the page's path to docs/math."""
+def journal_path(n: int) -> Path:
+    return ROOT / "journey_of_a_model" / spec_of(n) / journal_file(n)
+
+
+def doc_path(n: int) -> Path:
+    return HERE / spec_of(n) / _slug(n)
+
+
+def links(node: str, page_dir: Path) -> dict[str, str]:
+    """Markdown-ready links for a node, relative to a page that lives in `page_dir`."""
     n = NODES[node][1]
     out: dict[str, str] = {}
     if node != "INX":
         anc = step_anchor(node)
         if anc:
             text = anc[1] if len(anc[1]) <= 52 else anc[1][:49] + "..."
-            out["math"] = f"[{n:03d} · {text}]({base}{_slug(n)}#{anc[0]})"
+            out["math"] = f"[{n:03d} · {text}]({rel(page_dir, doc_path(n))}#{anc[0]})"
         else:
-            out["math"] = f"[math {n:03d}]({base}{_slug(n)})"
-        out["journal"] = f"[journal {n:03d}]({base}../../journey_of_a_model/{journal_file(n)})"
+            out["math"] = f"[math {n:03d}]({rel(page_dir, doc_path(n))})"
+        out["journal"] = f"[journal {n:03d}]({rel(page_dir, journal_path(n))})"
     ref = code_ref(node)
     if ref:
         path, line = ref
-        out["code"] = f"[`{path}:{line}`]({base}../../{path}#L{line})"
+        out["code"] = f"[`{path}:{line}`]({rel(page_dir, ROOT / path)}#L{line})"
     return out
 
 
-def component_table(nodes: list[str], base: str = "") -> list[str]:
+def component_table(nodes: list[str], page_dir: Path = HERE) -> list[str]:
     rows = ["| component | math doc (section) | journal | code |", "|---|---|---|---|"]
     for k in nodes:
         if k == "INX":
             continue
-        l = links(k, base)
+        l = links(k, page_dir)
         label = NODES[k][0].split("<br/>")[0]
         rows.append(f"| {label} | {l['math']} | {l['journal']} | {l.get('code', '')} |")
     return rows
@@ -363,6 +521,27 @@ STEPS: dict[str, str] = {
     "SPREAD": r"^## Part 2 — The forward pass, then", "CAP": r"^## Part 2 — `estimate_params`",
     "STREAM": r"^## Part 3 — The pair table", "SAMPLER": r"^## Part 2 — Resume is a pure function",
     "ROOF": r"^## Part 4 — The roofline",
+    "BUDGET": r"^## Part 4 — One decode step, and the roofline",
+    "BENCH": r"^## Part 2 — Percentiles",
+    "PROF": r"^## Part 1 — A host-device sync",
+    "PADMASK": r"^## Part 3 — The mask of one padded row",
+    "MOEPAD": r"^## Part 3 — The fix",
+    "REAL": r"^## Part 4 — How far above its floor",
+    "BATCHGEN": r"^## Part 1 — Slots",
+    "PAGED": r"^## Part 1 — Internal fragmentation",
+    "ENGINE": r"^## Part 2 — Admission and preemption",
+    "CHUNK": r"^## Part 1 — A long prompt in chunks",
+    "PREFIX": r"^## Part 1 — A block's key includes its parent",
+    "STREAM": r"^## Part 3 — A token can end inside a character",
+    "SPEC": r"^## Part 1 — One verify forward",
+    "QUANT": r"^## Part 1 — Four weights, by hand",
+    "MOEINF": r"^## Part 1 — How many experts does a batch touch",
+    "SERVE": r"^## Part 1 — A histogram stores counts per bucket",
+    "CAP": r"^## Part 1 — The sustainable rate of one replica",
+    "HALF": r"^## Part 1 — A bf16 number keeps 8 significant bits",
+    "GRANITE": r"^## Part 1 — The attention scale is a softmax temperature",
+    "MOEREAL": r"^## Part 4 — The prediction from each expert's own popularity",
+    "DENSEMOE": r"^## Part 2 — The floor in milliseconds",
 }
 
 
@@ -381,7 +560,7 @@ def step_anchor(node: str) -> tuple[str, str] | None:
     seen: dict[str, int] = {}
     hit = None
     in_fence = False
-    for line in (HERE / _slug(n)).read_text().splitlines():
+    for line in doc_path(n).read_text().splitlines():
         if line.startswith("```"):
             in_fence = not in_fence
         if in_fence or not line.startswith("#"):
@@ -396,7 +575,7 @@ def step_anchor(node: str) -> tuple[str, str] | None:
 
 
 def _slug(n: int) -> str:
-    matches = sorted(HERE.glob(f"{n:03d}-*.md"))
+    matches = sorted((HERE / spec_of(n)).glob(f"{n:03d}-*.md"))
     assert len(matches) == 1, (n, matches)
     return matches[0].name
 
@@ -418,11 +597,12 @@ ERAS = [
     ("modern", "Modernization (016-031): attention, optimizer, init, routing, decoding", "#bbf7d0", "#15803d"),
     ("evaluation", "Evaluation and scale (032-038): ablations, presets, capacity", "#e9d5ff", "#7e22ce"),
     ("hardware", "Real data and hardware (039-044): corpus, long runs, the H100", "#fed7aa", "#c2410c"),
+    ("inference", "Inference engineering (046-065): budgets, benchmarks, the decode profile, ragged batches, MoE padding, a real model, the engine, streaming, speculation, quantization, MoE serving, the HTTP serving surface, capacity planning and fault handling, half precision", "#fecdd3", "#be123c"),
 ]
 
 
 def era(n: int) -> str:
-    return "foundation" if n <= 11 else "modern" if n <= 31 else "evaluation" if n <= 38 else "hardware"
+    return "foundation" if n <= 11 else "modern" if n <= 31 else "evaluation" if n <= 38 else "hardware" if n <= 45 else "inference"
 
 
 def class_defs() -> list[str]:
@@ -480,25 +660,27 @@ def mermaid(n: int, highlight: bool = True) -> str:
 
 
 def legend(n: int | None = None) -> str:
-    sw = {"foundation": "🟦", "modern": "🟩", "evaluation": "🟪", "hardware": "🟧"}
+    sw = {"foundation": "🟦", "modern": "🟩", "evaluation": "🟪", "hardware": "🟧", "inference": "🟥"}
     parts = ["🟨 **introduced by this doc**"] if n else []
     parts += [f"{sw[k]} {title.split(':')[0]}" for k, title, *_ in ERAS]
     return "**Colour key:** " + " · ".join(parts) + ". Dotted lines are optional or alternative paths."
 
 
-def _link(n: int) -> str:
-    return f"[{n:03d} {DOCS[n][0]}]({_slug(n)})"
+def _link(n: int, page_dir: Path = HERE) -> str:
+    return f"[{n:03d} {DOCS[n][0]}]({rel(page_dir, doc_path(n))})"
 
 
 def footer(n: int) -> str:
     title, adds, code, ex = DOCS[n]
     i = ORDER.index(n)
-    prev_s = f"← previous: {_link(ORDER[i - 1])}" if i else "← previous: (this is the first math doc)"
-    next_s = f"next: {_link(ORDER[i + 1])} →" if i + 1 < len(ORDER) else "next: (none yet: journal entries 039+ have no math doc)"
+    here = doc_path(n).parent                    # the folder this doc's footer is written into
+    top = rel(here, HERE)                         # path from there to docs/math/
+    prev_s = f"← previous: {_link(ORDER[i - 1], here)}" if i else "← previous: (this is the first math doc)"
+    next_s = f"next: {_link(ORDER[i + 1], here)} →" if i + 1 < len(ORDER) else "next: (none yet: journal entries 039+ have no math doc)"
     rows = []
     for m in ORDER[: i + 1]:
         mark = "**▶**" if m == n else ""
-        rows.append(f"| {mark} | {_link(m)} | [journal](../../journey_of_a_model/{journal_file(m)}) | {DOCS[m][1]} |")
+        rows.append(f"| {mark} | {_link(m, here)} | [journal]({rel(here, journal_path(m))}) | {DOCS[m][1]} |")
     out = [
         START,
         "",
@@ -513,17 +695,17 @@ def footer(n: int) -> str:
         "",
         "**Components introduced here (highlighted in the diagram), with where each one lives:**",
         "",
-        *component_table([k for k in NODES if NODES[k][1] == n]),
+        *component_table([k for k in NODES if NODES[k][1] == n], here),
         "",
-        f"**Verified by:** [`{VERIFY[n]}`]({VERIFY[n]}) (`uv run python docs/math/{VERIFY[n]}`); latest results in [verify-status.md](verify-status.md).",
+        f"**Verified by:** [`{VERIFY[n]}`]({VERIFY[n]}) (`uv run python docs/math/{spec_of(n)}/{VERIFY[n]}`); latest results in [verify-status.md]({top}/verify-status.md).",
         "",
         f"**Example continuity:** {ex} See the "
-        "[example-family map](README.md#which-example-does-each-doc-use).",
+        f"[example-family map]({top}/README.md#which-example-does-each-doc-use).",
         "",
         "The diagram is cumulative: every box derived by this doc or an earlier one is shown, and "
         "components from later docs are not drawn yet, so reading the docs in order replays how the "
         "architecture grew. The top box is this doc's title and what it adds. The "
-        "[full final architecture](architecture-evolution.md) has everything.",
+        f"[full final architecture]({top}/architecture-evolution.md) has everything.",
         "",
         legend(n),
         "",
@@ -575,7 +757,7 @@ def central() -> str:
         out += [f"### {pname}", "", "| doc | adds | code | example |", "|---|---|---|---|"]
         for m in nums:
             t, a, c, e = DOCS[m]
-            out.append(f"| {_link(m)} | {a} | `{c}` | {e} |")
+            out.append(f"| {_link(m, HERE)} | {a} | `{c}` | {e} |")
         out.append("")
     out += [
         "## What is not covered yet",
@@ -603,7 +785,7 @@ def _md_inline(text: str) -> str:
     return t
 
 
-ERA_SHORT = {"foundation": "Foundation", "modern": "Modernization", "evaluation": "Evaluation & scale", "hardware": "Real data & hardware"}
+ERA_SHORT = {"foundation": "Foundation", "modern": "Modernization", "evaluation": "Evaluation & scale", "hardware": "Real data & hardware", "inference": "Inference engineering"}
 
 
 def html_page() -> str:
@@ -621,9 +803,9 @@ def html_page() -> str:
             "intro": intro,
             "until": until,
             "era": era(intro),
-            "math": ("../../docs/math/" + _slug(intro) + (f"#{anc[0]}" if anc else "")) if k != "INX" else "",
+            "math": (f"../../docs/math/{spec_of(intro)}/" + _slug(intro) + (f"#{anc[0]}" if anc else "")) if k != "INX" else "",
             "section": anc[1] if anc else "",
-            "journal": f"../../journey_of_a_model/{journal_file(intro)}" if k != "INX" else "",
+            "journal": f"../../journey_of_a_model/{spec_of(intro)}/{journal_file(intro)}" if k != "INX" else "",
             "code": f"../../{ref[0]}#L{ref[1]}" if ref else "",
             "codeLabel": f"{ref[0]}:{ref[1]}" if ref else "",
         })
@@ -638,9 +820,9 @@ def html_page() -> str:
             "ex": _md_inline(ex),
             "code": code,
             "era": era(n),
-            "math": "../../docs/math/" + _slug(n),
-            "journal": f"../../journey_of_a_model/{journal_file(n)}",
-            "verify": "../../docs/math/" + VERIFY[n],
+            "math": f"../../docs/math/{spec_of(n)}/" + _slug(n),
+            "journal": f"../../journey_of_a_model/{spec_of(n)}/{journal_file(n)}",
+            "verify": f"../../docs/math/{spec_of(n)}/" + VERIFY[n],
             "new": [k for k in NODES if NODES[k][1] == n],
         })
     data = {
@@ -677,6 +859,7 @@ PAGE = r"""<!doctype html>
   --m-fill:#D3EFDF; --m-stroke:#1F7A4A;       /* modernization */
   --e-fill:#E7DEFA; --e-stroke:#6B3FB8;       /* evaluation & scale */
   --h-fill:#FDE3CF; --h-stroke:#C2410C;       /* real data & hardware */
+  --i-fill:#FBD5DB; --i-stroke:#BE123C;       /* inference engineering */
   --display:"IBM Plex Sans Condensed","Arial Narrow",system-ui,sans-serif;
   --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
@@ -707,6 +890,7 @@ h1{font:700 clamp(28px,4vw,40px)/1.05 var(--display);letter-spacing:-.01em;margi
 .sw.modern{background:var(--m-fill);border-color:var(--m-stroke)}
 .sw.evaluation{background:var(--e-fill);border-color:var(--e-stroke)}
 .sw.hardware{background:var(--h-fill);border-color:var(--h-stroke)}
+.sw.inference{background:var(--i-fill);border-color:var(--i-stroke)}
 .sw.future{background:transparent;border:2px dashed #B9AF97}
 
 /* timeline */
@@ -761,6 +945,7 @@ h1{font:700 clamp(28px,4vw,40px)/1.05 var(--display);letter-spacing:-.01em;margi
 .erachip.modern{background:var(--m-fill);border-color:var(--m-stroke)}
 .erachip.evaluation{background:var(--e-fill);border-color:var(--e-stroke)}
 .erachip.hardware{background:var(--h-fill);border-color:var(--h-stroke)}
+.erachip.inference{background:var(--i-fill);border-color:var(--i-stroke)}
 
 /* schematic + spec sheet: full-bleed board, pan/zoom canvas, floating spec sheet */
 .stage{padding-inline:20px}
@@ -961,6 +1146,7 @@ function source() {
     "  classDef modern fill:#D3EFDF,stroke:#1F7A4A,stroke-width:1.5px,color:#1E2430",
     "  classDef evaluation fill:#E7DEFA,stroke:#6B3FB8,stroke-width:1.5px,color:#1E2430",
     "  classDef hardware fill:#FDE3CF,stroke:#C2410C,stroke-width:1.5px,color:#1E2430",
+    "  classDef inference fill:#FBD5DB,stroke:#BE123C,stroke-width:1.5px,color:#1E2430",
     "  classDef cur fill:#F6D77A,stroke:#9A6200,stroke-width:3px,color:#1E2430,font-weight:600",
     "  classDef future fill:#F5F1E6,stroke:#B9AF97,stroke-width:1px,stroke-dasharray:4 3,color:#8C8574",
     "  classDef note fill:#FBF9F3,stroke:#B9AF97,stroke-dasharray:2 2,color:#555B66",
@@ -1141,9 +1327,9 @@ function renderDoc() {
       <p class="ex"><strong>Worked example:</strong> ${d.ex}</p>
     </div>
     <nav class="links" aria-label="Files for doc ${pad(d.n)}">
-      <a href="${d.math}"><small>Derivation</small><span>docs/math/${esc(d.math.split("/").pop())}</span></a>
-      <a href="${d.journal}"><small>Journal entry</small><span>journey_of_a_model/${esc(d.journal.split("/").pop())}</span></a>
-      <a href="${d.verify}"><small>Verify script</small><span>docs/math/${esc(d.verify.split("/").pop())}</span></a>
+      <a href="${d.math}"><small>Derivation</small><span>${esc(d.math.replace("../../", ""))}</span></a>
+      <a href="${d.journal}"><small>Journal entry</small><span>${esc(d.journal.replace("../../", ""))}</span></a>
+      <a href="${d.verify}"><small>Verify script</small><span>${esc(d.verify.replace("../../", ""))}</span></a>
     </nav>`;
   const count = D.nodes.filter(n => n.group !== "none" && inModel(n, state.doc)).length;
   $("boardnote").textContent = `The model as of doc ${pad(d.n)}: ${count} parts`;
@@ -1304,6 +1490,11 @@ NOTATION: dict[int, list[tuple[str, str]]] = {
     41: [("$L$", "$S$ (`seq_len`); **not** the number of layers $L$ (`n_layers`)")],
     44: [("$E$", "$N$ (`n_routed_experts`)"),
          ("$T$", "the number of tokens in a micro-batch, $\\text{batch}\\times S$; **not** the per-sequence length of docs 005/026/027/035")],
+    47: [("$K$", "a byte count here (KV bytes one sequence reads per step), **not** $k$ (`top_k`)"),
+         ("$B$", "the number of *sequences* decoded together, not a batch of tokens $T$ as in 044")],
+    48: [("$S_i$", "the *service time* of request $i$ in seconds; **not** the sequence length $S$")],
+    53: [("$N$", "in Parts 1-2 the number of *new tokens* per row (the code's `max_new_tokens`); in Part 3 the number of routed experts, as everywhere else"),
+         ("$W$", "the left-padded prefill width (longest prompt), not a weight matrix")],
 }
 NOTE_START = "<!-- notation:start (generated by build_architecture_footer.py) -->"
 NOTE_END = "<!-- notation:end -->"
@@ -1327,7 +1518,7 @@ def notation_block(n: int) -> str | None:
     items = "; ".join(f"{a} stands for {b}" for a, b in NOTATION[n])
     return "\n".join([
         NOTE_START,
-        f"> **Notation note.** The series uses one symbol set ([canonical notation](README.md#canonical-notation)). "
+        f"> **Notation note.** The series uses one symbol set ([canonical notation](../README.md#canonical-notation)). "
         f"In this doc, {items}. Nothing below is changed; this only states the correspondence.",
         NOTE_END,
     ])
@@ -1390,7 +1581,7 @@ def main() -> int:
     check = "--check" in sys.argv
     changed = []
     for n in ORDER:
-        p = HERE / _slug(n)
+        p = doc_path(n)
         a = apply_notes(p, n, check)
         b = apply(p, footer(n), check)
         if a or b:

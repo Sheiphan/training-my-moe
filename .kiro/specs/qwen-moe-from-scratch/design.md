@@ -269,7 +269,7 @@ project has few enough flags per script that it doesn't need one.
 ### Development Journal Convention (Requirement 13)
 Not a code component — a process rule the executing agent follows during
 Phase 4: each completed task, each idea considered, and each meaningful
-decision gets a new file `journey_of_a_model/NNN-short-slug.md` (zero-padded
+decision gets a new file `journey_of_a_model/qwen-moe-from-scratch/NNN-short-slug.md` (zero-padded
 sequence number, e.g. `001-project-skeleton.md`), with a one-line date +
 type header (`idea` / `decision` / `task` / `run`). Whenever an entry
 introduces a technical concept, it's written as a beginner-friendly

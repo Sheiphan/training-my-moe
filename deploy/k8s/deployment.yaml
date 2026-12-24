@@ -1,0 +1,84 @@
+# Inference server Deployment (inference spec task 23, Requirement 13.4; journal 064).
+# RUN on a one-node minikube with a CPU test image and a tiny model (deploy/verify_minikube.py, journal 064, "The manifests on a cluster"): first rollout,
+# a rolling update with streams in flight, pod deletion, a frozen process, evictions. NOT run on a GPU or a multi-node cluster; the
+# resources below have never been scheduled. tests/test_deploy_manifests.py cross-checks this file against serve.py and /metrics.
+#
+# Three probes, three different questions (see docs/runbook-inference-serving.md):
+#   startupProbe   /readyz   "has the model finished loading?"  Allowed to fail for up to 15 minutes, and while it has not
+#                            succeeded the kubelet runs neither of the other two, so a slow load is not a liveness failure.
+#   livenessProbe  /healthz  "is the process worth keeping?"    500 when the engine thread died or (stall_timeout_s) wedged.
+#                            Failing it restarts the container: the recovery for a wedged engine. (A dead engine thread does not wait for
+#                            this probe: serve.py notices it and exits with code 1, so the container restarts on its own.)
+#   readinessProbe /readyz   "should traffic come here now?"    503 while draining, stalled or failed: the pod leaves the
+#                            Service's endpoints within one period, without being restarted.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: qwenmoe-serve
+  labels: {app: qwenmoe-serve}
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: qwenmoe-serve}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0        # never remove a serving pod before its replacement is READY (a new pod needs minutes to load)
+      maxSurge: 1
+  template:
+    metadata:
+      labels: {app: qwenmoe-serve}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      # SIGTERM starts the drain: /readyz -> 503, new requests -> 503 + Retry-After, in-flight streams get --drain-grace-s to
+      # finish, the rest are cancelled. The pod must be allowed to live that long, plus the preStop pause, plus a margin.
+      # 5 (preStop) + 60 (drain) + 25 (margin) = 90. Set --drain-grace-s above the p99 end-to-end time or long streams are cut.
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: serve
+          image: qwenmoe-serve:dev          # built from deploy/Dockerfile; pin a digest in a real deployment
+          args:
+            - --checkpoint=/models/model.pt
+            - --host=0.0.0.0
+            - --port=8000
+            - --device=cuda
+            - --max-queue=4                 # the admission bound. MEASURED on a laptop (journal 064): p99 TTFT of admitted requests at 5 req/s was 15.9 s (1000), 3.06 s (8), 2.52 s (4), 2.15 s (2). Re-derive on the real GPU
+            - --request-timeout-s=120
+            - --drain-grace-s=60
+            - --stall-timeout-s=30          # the watchdog: /healthz fails if the engine loop finishes no iteration for 30 s
+            - --socket-timeout-s=30         # a client that stops reading is dropped (and its request cancelled) after 30 s
+            - --retry-after-s=1
+          ports:
+            - {name: http, containerPort: 8000}
+          startupProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 180           # 180 x 5 s = 15 min to load and warm up
+            terminationGracePeriodSeconds: 10   # a pod that never started has nothing to drain: see the liveness probe
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            failureThreshold: 3             # 30 s of 500 -> restart (so a wedged step costs 30 s watchdog + 30 s here)
+            timeoutSeconds: 5
+            # A container failing liveness has nothing to drain, but without this the kubelet gives it the POD's 90 s grace:
+            # measured on minikube, a frozen process was only restarted after 124 s (30 s of failures + 90 s); with it, see journal 064.
+            terminationGracePeriodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 2
+            failureThreshold: 1             # leave the endpoints at the first 503: draining and stalls must stop traffic at once
+            timeoutSeconds: 2
+          lifecycle:
+            preStop:
+              exec: {command: ["sleep", "5"]}   # let the endpoint removal reach the load balancers before SIGTERM starts the drain
+          resources:
+            requests: {cpu: "2", memory: 16Gi}
+            limits: {memory: 16Gi, nvidia.com/gpu: 1}
+          volumeMounts:
+            - {name: model, mountPath: /models, readOnly: true}
+      volumes:
+        - name: model
+          persistentVolumeClaim: {claimName: qwenmoe-model, readOnly: true}

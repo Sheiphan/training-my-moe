@@ -1,0 +1,12 @@
+# keep the build context small: checkpoints, corpora and the docs are not part of the image
+.git
+runs
+.cache
+content
+site
+docs
+journey_of_a_model
+notebooks
+tests
+.venv
+**/__pycache__

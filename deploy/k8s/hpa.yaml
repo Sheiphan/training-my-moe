@@ -1,0 +1,31 @@
+# Autoscale on queue depth, not CPU. A serving replica is bound by the accelerator and by KV-cache memory; its CPU is mostly the
+# Python engine loop and says nothing about whether requests are waiting. `qwenmoe_queue_depth` (requests waiting for a slot) is
+# the signal that rises *before* latency does; `qwenmoe_kv_blocks_used / qwenmoe_kv_blocks_total` is the one that rises when
+# memory, not compute, is the limit.
+#
+# This needs a custom-metrics adapter (for example prometheus-adapter) that maps the scraped series to the Pods metric below.
+# UNTESTED: the adapter rule it expects, as a sketch, is
+#     - seriesQuery: 'qwenmoe_queue_depth'
+#       resources: {overrides: {namespace: {resource: namespace}, pod: {resource: pod}}}
+#       name: {as: qwenmoe_queue_depth}
+#       metricsQuery: 'avg_over_time(<<.Series>>{<<.LabelMatchers>>}[30s])'
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: qwenmoe-serve
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: qwenmoe-serve}
+  minReplicas: 3          # the capacity plan's baseline for the expected load, including its spare
+  maxReplicas: 12
+  metrics:
+    - type: Pods
+      pods:
+        metric: {name: qwenmoe_queue_depth}
+        target: {type: AverageValue, averageValue: "2"}    # scale out when the average pod has more than 2 requests waiting
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0        # a new replica takes minutes to load: start as soon as the signal says so
+      policies: [{type: Pods, value: 2, periodSeconds: 60}]
+    scaleDown:
+      stabilizationWindowSeconds: 600      # and scaling down is slow for the same reason: do not flap
+      policies: [{type: Pods, value: 1, periodSeconds: 120}]

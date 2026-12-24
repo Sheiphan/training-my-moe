@@ -1,4 +1,4 @@
-"""Run every docs/math/verify_*.py and write docs/math/verify-status.md.
+"""Run every docs/math/<spec>/verify_*.py and write docs/math/verify-status.md.
 
     uv run python docs/math/run_all_verify.py
 
@@ -20,7 +20,7 @@ TIMEOUT_S = 1200
 
 def main() -> int:
     rows, failed = [], 0
-    for f in sorted(HERE.glob("verify_*.py")):
+    for f in sorted(HERE.glob("*/verify_*.py"), key=lambda p: (p.name, str(p))):
         t0 = time.time()
         try:
             r = subprocess.run([sys.executable, str(f)], cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT_S)
@@ -28,8 +28,8 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             ok, tail = False, ["timed out"]
         failed += not ok
-        rows.append((f.name, ok, time.time() - t0, tail[0][:90]))
-        print(f"{'PASS' if ok else 'FAIL'}  {f.name}  ({rows[-1][2]:.1f}s)")
+        rows.append((str(f.relative_to(HERE)), ok, time.time() - t0, tail[0][:90]))
+        print(f"{'PASS' if ok else 'FAIL'}  {f.relative_to(HERE)}  ({rows[-1][2]:.1f}s)")
     stamp = datetime.date.today().isoformat()
     lines = [
         "# Verify status", "",

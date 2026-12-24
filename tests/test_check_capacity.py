@@ -62,6 +62,35 @@ def test_estimate_params_mla_variant_constructs():
     assert total > 0 and active > 0
 
 
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"tie_word_embeddings": False},
+        {"activation": "gelu"},
+        {"qk_norm": True},
+        {"attention_variant": "mla", "mla_latent_dim": 8},
+        {"attention_variant": "mla", "mla_latent_dim": 8, "tie_word_embeddings": False},
+    ],
+    ids=["gqa", "untied", "gelu", "qk_norm", "mla", "mla-untied"],
+)
+def test_estimate_params_equals_a_real_models_count_for_every_variant(overrides):
+    """The analytic formula must equal `count_params` on a real model. It
+    matched both SCALE presets (GQA) from journal 037 onward, but the MLA
+    branch was missing `w_q` and under-counted by `n_layers * d_model *
+    n_heads * head_dim` -- the old MLA test only checked that it constructed.
+    Found while building `qwenmoe/infer/budget.py` on top of it."""
+    import dataclasses
+
+    from configs.presets import SMOKE_TEST
+    from qwenmoe.model.transformer import QwenMoEModel
+    from qwenmoe.train.scaling import count_params
+
+    config = dataclasses.replace(SMOKE_TEST, **overrides)
+    real = count_params(QwenMoEModel(config))
+    assert estimate_params(config) == (real.total, real.active)
+
+
 def test_estimate_activation_bytes_scales_with_batch_seq_and_depth():
     base = estimate_activation_bytes(batch_size=8, seq_len=128, n_layers=4, d_model=256, n_heads=8)
     more_batch = estimate_activation_bytes(batch_size=16, seq_len=128, n_layers=4, d_model=256, n_heads=8)
