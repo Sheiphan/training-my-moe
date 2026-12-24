@@ -92,6 +92,10 @@ benchmarks may be cited as claims, never as results.
      vLLM/SGLang experiments? Default: the smallest open DeepSeek-V2-family
      checkpoint that fits the rented GPU, because `qwenmoe` itself is not a
      supported architecture in those engines.
+     **Answered 2026-12-06:** the dense-phase comparison (task 19) runs
+     **Qwen3-1.7B in all three engines**, which is possible since task 8a
+     imports it. The MoE comparison moves to Phase 6 (Requirement 16) on a
+     model chosen in task 25; DeepSeek-V2-Lite is one candidate there.
   2. Is a loader/exporter for our checkpoints into an engine-readable format
      in scope? Default: **no**. It is a large separate project, and the
      comparison is made at the workload level (Requirement 12), not the
@@ -99,6 +103,23 @@ benchmarks may be cited as claims, never as results.
   3. GPU budget for the `[GPU]` tasks. Default: one single-GPU session per
      task, with the multi-GPU tasks (10, 11) only if a multi-GPU node is
      rented.
+
+## Scope decisions (2026-12-06)
+
+Recorded so that a later session knows why the plan changed. The figures are from the repo's own logs and journals,
+except where marked as a web source or an estimate.
+
+- **Our 300M MoE is not trained further.** The RunPod session (journal 044, one H100 for ~45 minutes, ~$2.60) was a
+  measurement session, not a training run. It measured 6.6% MFU eager and 15.6% with `torch.compile` (a 3-step
+  benchmark), and found that ~43% of a step's GPU time is MoE scatter/gather. The only 300M run on real English
+  (`runs/fineweb_300m`, MPS, 1.1 h) reached 5.04M tokens, val loss 4.71 (perplexity 111) at step 1000. It was stable
+  (grad norm about 1.3, expert max/mean 1.45) and still in warm-up. Finishing it (5B tokens) was **estimated** at
+  ~$32-52 on one H100. Published reproductions of GPT-2-class models (llm.c, nanochat) already show where such a run
+  lands, so the user chose to record the process rather than repeat the result. `step_1231.pt` remains the Part A
+  checkpoint for correctness.
+- **Dense first, MoE second.** Phases 0-5 finish on Qwen3-1.7B (dense). The engine is model-agnostic: it already
+  serves our MoE and the dense Qwen3, so nothing written so far is redundant. A pretrained MoE becomes Phase 6
+  (Requirement 16). Correctness carries over through the `generate()` oracle; MoE serving performance is separate work.
 
 ## Requirements
 
@@ -408,6 +429,12 @@ does not.
    CUDA graphs, quantization), or label it "unexplained" rather than guess.
 3. WHEN a benchmark is reported THEN it SHALL be open-loop for latency
    claims, include warm-up exclusion, and state the arrival process.
+4. (Added 2026-12-06.) WHEN the from-scratch engine is compared with an open
+   engine THEN the primary comparison SHALL run **the same weights** in both
+   (Qwen3-1.7B for the dense phase, the Requirement 16 model for the MoE
+   phase), so model, tokenizer and dtype are not among the differences. A
+   comparison on different models MAY be added but SHALL be labelled
+   secondary.
 
 ### Requirement 13: Capacity planning, overload and failure handling
 
@@ -477,3 +504,29 @@ small pretrained model, so that I can see which behaviours are specific to a wea
    `ValueError` rather than load it approximately.
 5. WHEN the real-model dependencies are not installed THEN every other test SHALL still run.
    They are an opt-in group: `uv sync --group realmodel`.
+6. (Added 2026-12-06.) WHERE Part B says "not applicable" because the topic needs an MoE, that holds only until
+   Phase 6. Requirement 16 then supplies a **Part C** (a pretrained MoE) for those topics.
+
+### Requirement 16: A real pretrained MoE through the same engine (Phase 6, added 2026-12-06)
+
+**User Story:** As a learner, I want to serve a *trained* Mixture-of-Experts model with the engine I built on a dense
+model, so that the MoE-specific inference topics (routing, expert load, bytes read, expert parallelism) rest on real
+routing instead of a weakly trained router.
+
+#### Acceptance Criteria
+
+1. WHEN the MoE is chosen THEN the choice SHALL be made from each candidate's own `config.json` and model card, with
+   a table of the architecture differences from `qwenmoe` and the knobs each would need, and with free disk and RAM
+   measured before any download.
+2. WHEN the importer meets the chosen MoE family THEN it SHALL map router, routed-expert and shared-expert weights
+   onto the existing `MoELayer` names, load strictly, and refuse with a `ValueError` any config feature it does not
+   implement (Requirement 15.4 carries over).
+3. WHEN the family needs an architecture feature `qwenmoe` lacks THEN the feature SHALL be a `ModelConfig` field that
+   is off by default, and a test SHALL pin that a model built without it is `torch.equal` to today's.
+4. WHEN a tiny random model of the family is built THEN its logits SHALL match Hugging Face `transformers`' to a stated
+   tolerance and its greedy tokens SHALL be identical, with no download in the test suite.
+5. WHEN the real MoE runs through the engine THEN every configuration in the engine matrix SHALL equal `generate()`
+   under greedy decoding (the family is added as a model axis), and the task 17 measurements SHALL be repeated on
+   real routing and compared with journal 062, labelling every model difference.
+6. WHEN MoE serving is measured on a GPU THEN it SHALL be compared with the dense phase on the same hardware and,
+   where an open engine supports the architecture, against that engine on the same weights (Requirement 12.4).

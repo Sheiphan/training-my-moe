@@ -464,12 +464,79 @@ width that does not divide the hidden size, as Qwen3-4B's does not).
 What it cannot show: anything that needs experts. Those topics (tasks 7, 17, 22) stay on our own
 MoE, and their Part B says "not applicable". If an MoE is wanted later, OLMoE-1B-7B (64 experts,
 top-8, about 7B total parameters) is the candidate, at a cost of memory and some new model code.
+**Superseded 2026-12-06:** a real MoE is now planned as Phase 6, with several candidates. See "Phase 6: a real
+pretrained MoE" below.
+
+**Dense first (2026-12-06).** Qwen3-1.7B is now also the model for task 19's open-engine comparison: the same
+downloaded folder is loaded by our importer, by vLLM and by SGLang. Our 300M checkpoint (`runs/fineweb_300m/…/step_1231.pt`)
+stays Part A, for correctness only, and is not trained further.
 
 Correctness oracle: `transformers`' own Qwen3 implementation, on a tiny random model in the test
 suite (no download) and on the real weights in the journal's experiment. Dtype: fp32 for parity
 and for comparability with Part A; bf16 is a later study (task 16). This repo's RMSNorm computes in
 the input dtype, whereas `transformers` upcasts to fp32 for the variance, so bf16 numerics would
 differ slightly from the reference; fp32 does not.
+
+## Phase 6: a real pretrained MoE (Requirement 16, added 2026-12-06)
+
+**Why it is an extension, not a restart.** Nothing in `qwenmoe/infer/` is specific to the dense FFN or to our MoE. The
+engine calls `QwenMoEModel`; paging, batching, chunking, the prefix cache, sampling, speculation and serving touch
+attention and scheduling only. `MoELayer` already implements the common design: softmax router, top-k weights
+renormalised to sum to 1 (`select_top_k`, `qwenmoe/model/moe.py`), and optional shared experts (`n_shared_experts` may
+be 0). Our parameter names are `blocks.i.moe.router.gate.weight`, `blocks.i.moe.routed_experts.j.w_{gate,up,down}.weight`
+and `blocks.i.moe.shared_experts.j.w_{gate,up,down}.weight`.
+
+**Candidates.** The details below are **from memory and must be checked against each `config.json` in task 25**.
+Sizes are bf16 weights.
+
+| model | size | runs on the 24 GB laptop | gaps expected here |
+|---|---|---|---|
+| Qwen3-30B-A3B | ~60 GB | no | Head width × heads ≠ hidden size, which `Attention` assumes (`head_dim = d_model // n_heads`) and the importer refuses, so a decoupled `head_dim` knob is needed. Otherwise the family of the dense model already imported (same tokenizer), so dense-vs-MoE is the cleanest comparison. |
+| OLMoE-1B-7B | ~14 GB | barely | No top-k renormalisation; QK-norm over the full projection width, not per head. |
+| Granite-3.0-1B-A400M | ~2.6 GB | yes | Scaling multipliers on embeddings, attention, residuals and logits. |
+| DeepSeek-V2-Lite | ~31 GB | no | MLA dimensions that may not match `MLAAttention`'s; first layer(s) dense in an MoE stack; no renormalisation; possibly RoPE scaling. The open engines' original target in the runbook. |
+
+**Checked 2026-12-06 (task 25, journal 066): the table above is superseded** by the facts read from each `config.json`.
+Corrections: Granite is stored in fp32 (5.54 GB, not ~2.6 GB); OLMoE also needs RMSNorm eps 1e-5; DeepSeek-V2-Lite's MLA
+dimensions match but it needs a latent norm, interleaved-RoPE row permutation and YaRN (attention scale x1.59), and its
+first layer is dense. Sizes in decimal GB were right. The recommendation below was **overturned the same day**: no 80 GB card is available, so the real MoE is **Granite-3.0-1B-A400M** on the laptop (journal 066, "Update").
+
+**Default recommendation (task 25 confirms or overturns it).** Qwen3-30B-A3B on the GPU, developed on the laptop
+with tiny random Qwen3-MoE configs for parity, exactly as task 8a tested the dense import without a download. A
+laptop-sized real model (Granite or OLMoE) is optional and costs its own knobs.
+
+**Importer.** `hf_import.py` grows a second family branch beside dense Qwen3, not a generic loader: one name map,
+strict loading, refusal of anything unmapped. Each architecture gap is a `ModelConfig` field, off by default, made in
+both `forward` and `forward_with_trace` (or the trace raises).
+
+**Implemented 2026-12-06 (task 26, journal 067) for Granite, the model task 25 chose.** The four scalars are
+`ModelConfig.attention_scale`, `embedding_multiplier`, `residual_multiplier`, `logits_scaling`; `hf_import.py` dispatches on
+`model_type` (`FAMILIES`), splits Granite's fused expert tensors, checks its stored `lm_head.weight` against the tied
+embedding, and loads by streaming (`load_qwen3` loads any supported family; the name is historical).
+**Task 27 (journal 068):** the same engine, unchanged, passes the matrix on a Granite-shaped model and matches `transformers` on the
+real weights (`scripts/hf_parity.py`).
+**Task 28 (journal 069):** `scripts/bench_moe.py` takes `--hf-dir` and has a `stack` section; `moe_stats.StackTimer` times
+`_stack_expert_weights`. On Granite the copy is 26-31% of a measured decode step (MPS, fp32).
+**Task 30 (journal 070):** closes Phase 6 on the laptop. Dense Qwen3-1.7B against Granite in the same harness: Granite reads fewer bytes
+and is slower (×1.68 to ×2.40 per step); the lack of a fused kernel, expert parallelism and a router-aware scheduler is listed, with
+what was not measured. Task 29 stays open (needs a GPU).
+
+**What the oracle covers and what it does not.** Greedy equality with `generate()` (and `generate()` with
+`transformers`) proves the engine is *correct* on the MoE. It says nothing about speed. At 128 experts and top-8, our
+`dispatch_batched` and `dispatch_gather` paths will be slow. Journal 044 found routing data movement to be ~43% of a
+training step, and journal 062 found the gather path wins only at one token per step. Phase 6 measures that cost and
+attributes it. It does not promise to remove it; a grouped-GEMM or fused-MoE kernel is out of scope unless added as its
+own task.
+
+**Risks.**
+1. **Disk and memory.** On 2026-12-06 the laptop had 24 GB free (95% full) and 24 GB RAM. A 60 GB model is GPU-only;
+   real-weight fp32 parity for it does not fit one 80 GB card, so its parity is bf16 against `transformers` bf16 with
+   the tolerance stated (journal 065's rule: in bf16, judge against float32 where possible, never demand token
+   equality).
+2. **Unverified architecture details.** The table above is a starting point. Task 25 reads the configs before any
+   code.
+3. **Open-engine support.** vLLM and SGLang support for the chosen model and the installed versions are checked on
+   the machine, not assumed.
 
 ## Testing strategy
 
